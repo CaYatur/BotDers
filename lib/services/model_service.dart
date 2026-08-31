@@ -1,0 +1,461 @@
+import 'dart:async';
+import 'dart:io';
+import 'package:flutter/foundation.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:archive/archive.dart';
+
+class ModelDownloadProgress {
+  final String modelName;
+  final String fileName;
+  final int bytesReceived;
+  final int totalBytes;
+  final bool isExtracting;
+
+  ModelDownloadProgress({
+    required this.modelName,
+    required this.fileName,
+    required this.bytesReceived,
+    required this.totalBytes,
+    this.isExtracting = false,
+  });
+
+  double get progress => totalBytes > 0 ? bytesReceived / totalBytes : 0;
+  String get progressText {
+    if (isExtracting) return 'Çıkartılıyor...';
+    if (totalBytes <= 0) return 'İndiriliyor...';
+    final mbReceived = (bytesReceived / 1024 / 1024).toStringAsFixed(1);
+    final mbTotal = (totalBytes / 1024 / 1024).toStringAsFixed(1);
+    return '$mbReceived / $mbTotal MB';
+  }
+}
+
+class TtsVoiceModel {
+  final String id;
+  final String name;
+  final String description;
+  final String archiveUrl;
+  final String extractedDir;
+  final String onnxFile;
+  final int sizeMb;
+  final bool isVirtual; // virtual = reuses another model's files
+  final String? baseModelId; // which model it reuses
+
+  const TtsVoiceModel({
+    required this.id,
+    required this.name,
+    required this.description,
+    required this.archiveUrl,
+    required this.extractedDir,
+    required this.onnxFile,
+    required this.sizeMb,
+    this.isVirtual = false,
+    this.baseModelId,
+  });
+}
+
+class SttModelOption {
+  final String id;
+  final String name;
+  final String description;
+  final Map<String, String> files; // filename -> url
+  final String encoderFile;
+  final String decoderFile;
+  final String tokensFile;
+  final int sizeMb;
+
+  const SttModelOption({
+    required this.id,
+    required this.name,
+    required this.description,
+    required this.files,
+    required this.encoderFile,
+    required this.decoderFile,
+    required this.tokensFile,
+    required this.sizeMb,
+  });
+}
+
+class ModelService extends ChangeNotifier {
+  // Available TTS voices
+  static const List<TtsVoiceModel> availableTtsModels = [
+    TtsVoiceModel(
+      id: 'tr_TR-dfki-medium',
+      name: 'DFKI Medium',
+      description: 'Standart Türkçe ses (~65 MB)',
+      archiveUrl: 'https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-tr_TR-dfki-medium.tar.bz2',
+      extractedDir: 'vits-piper-tr_TR-dfki-medium',
+      onnxFile: 'tr_TR-dfki-medium.onnx',
+      sizeMb: 65,
+    ),
+    TtsVoiceModel(
+      id: 'tr_TR-fettah-medium',
+      name: 'Fettah Medium',
+      description: 'Erkek ses, Fettah (~65 MB)',
+      archiveUrl: 'https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-tr_TR-fettah-medium.tar.bz2',
+      extractedDir: 'vits-piper-tr_TR-fettah-medium',
+      onnxFile: 'tr_TR-fettah-medium.onnx',
+      sizeMb: 65,
+    ),
+    TtsVoiceModel(
+      id: 'tr_TR-fahrettin-medium',
+      name: 'Fahrettin Medium',
+      description: 'Farklı erkek ses (~65 MB)',
+      archiveUrl: 'https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-tr_TR-fahrettin-medium.tar.bz2',
+      extractedDir: 'vits-piper-tr_TR-fahrettin-medium',
+      onnxFile: 'tr_TR-fahrettin-medium.onnx',
+      sizeMb: 65,
+    ),
+    TtsVoiceModel(
+      id: 'tr_TR-robotik',
+      name: 'Robotik Ses',
+      description: 'Robotik efektli ses (DFKI modeli gerekli)',
+      archiveUrl: 'https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-tr_TR-dfki-medium.tar.bz2',
+      extractedDir: 'vits-piper-tr_TR-dfki-medium',
+      onnxFile: 'tr_TR-dfki-medium.onnx',
+      sizeMb: 0,
+      isVirtual: true,
+      baseModelId: 'tr_TR-dfki-medium',
+    ),
+  ];
+
+  // Available STT models
+  static const List<SttModelOption> availableSttModels = [
+    SttModelOption(
+      id: 'whisper-tiny',
+      name: 'Whisper Tiny',
+      description: 'Hızlı ama daha az doğru (~100 MB)',
+      files: {
+        'tiny-encoder.int8.onnx': 'https://huggingface.co/csukuangfj/sherpa-onnx-whisper-tiny/resolve/main/tiny-encoder.int8.onnx',
+        'tiny-decoder.int8.onnx': 'https://huggingface.co/csukuangfj/sherpa-onnx-whisper-tiny/resolve/main/tiny-decoder.int8.onnx',
+        'tiny-tokens.txt': 'https://huggingface.co/csukuangfj/sherpa-onnx-whisper-tiny/resolve/main/tiny-tokens.txt',
+      },
+      encoderFile: 'tiny-encoder.int8.onnx',
+      decoderFile: 'tiny-decoder.int8.onnx',
+      tokensFile: 'tiny-tokens.txt',
+      sizeMb: 100,
+    ),
+    SttModelOption(
+      id: 'whisper-base',
+      name: 'Whisper Base',
+      description: 'Daha iyi Türkçe anlama (~190 MB)',
+      files: {
+        'base-encoder.int8.onnx': 'https://huggingface.co/csukuangfj/sherpa-onnx-whisper-base/resolve/main/base-encoder.int8.onnx',
+        'base-decoder.int8.onnx': 'https://huggingface.co/csukuangfj/sherpa-onnx-whisper-base/resolve/main/base-decoder.int8.onnx',
+        'base-tokens.txt': 'https://huggingface.co/csukuangfj/sherpa-onnx-whisper-base/resolve/main/base-tokens.txt',
+      },
+      encoderFile: 'base-encoder.int8.onnx',
+      decoderFile: 'base-decoder.int8.onnx',
+      tokensFile: 'base-tokens.txt',
+      sizeMb: 190,
+    ),
+    SttModelOption(
+      id: 'whisper-small',
+      name: 'Whisper Small',
+      description: 'En iyi Türkçe anlama (~540 MB)',
+      files: {
+        'small-encoder.int8.onnx': 'https://huggingface.co/csukuangfj/sherpa-onnx-whisper-small/resolve/main/small-encoder.int8.onnx',
+        'small-decoder.int8.onnx': 'https://huggingface.co/csukuangfj/sherpa-onnx-whisper-small/resolve/main/small-decoder.int8.onnx',
+        'small-tokens.txt': 'https://huggingface.co/csukuangfj/sherpa-onnx-whisper-small/resolve/main/small-tokens.txt',
+      },
+      encoderFile: 'small-encoder.int8.onnx',
+      decoderFile: 'small-decoder.int8.onnx',
+      tokensFile: 'small-tokens.txt',
+      sizeMb: 540,
+    ),
+  ];
+
+  String _modelsPath = '';
+  String get modelsPath => _modelsPath;
+
+  // Active model IDs
+  String _activeTtsId = 'tr_TR-dfki-medium';
+  String _activeSttId = 'whisper-base';
+
+  String get activeTtsId => _activeTtsId;
+  String get activeSttId => _activeSttId;
+
+  TtsVoiceModel get activeTtsModel =>
+      availableTtsModels.firstWhere((m) => m.id == _activeTtsId, orElse: () => availableTtsModels.first);
+  SttModelOption get activeSttModel =>
+      availableSttModels.firstWhere((m) => m.id == _activeSttId, orElse: () => availableSttModels.first);
+
+  String get ttsModelDir => '$_modelsPath${Platform.pathSeparator}${activeTtsModel.extractedDir}';
+  String get sttModelDir => '$_modelsPath${Platform.pathSeparator}stt-$_activeSttId';
+  String get espeakDataDir => '$ttsModelDir${Platform.pathSeparator}espeak-ng-data';
+  String get ttsModelFile => '$ttsModelDir${Platform.pathSeparator}${activeTtsModel.onnxFile}';
+  String get ttsTokensFile => '$ttsModelDir${Platform.pathSeparator}tokens.txt';
+
+  String sttEncoderFile(SttModelOption m) => '$_modelsPath${Platform.pathSeparator}stt-${m.id}${Platform.pathSeparator}${m.encoderFile}';
+  String sttDecoderFile(SttModelOption m) => '$_modelsPath${Platform.pathSeparator}stt-${m.id}${Platform.pathSeparator}${m.decoderFile}';
+  String sttTokensFileFor(SttModelOption m) => '$_modelsPath${Platform.pathSeparator}stt-${m.id}${Platform.pathSeparator}${m.tokensFile}';
+
+  bool _isDownloading = false;
+  bool get isDownloading => _isDownloading;
+
+  ModelDownloadProgress? _currentProgress;
+  ModelDownloadProgress? get currentProgress => _currentProgress;
+
+  String _statusMessage = '';
+  String get statusMessage => _statusMessage;
+
+  Future<void> init() async {
+    final docsDir = await getApplicationDocumentsDirectory();
+    _modelsPath = '${docsDir.path}${Platform.pathSeparator}BotDers${Platform.pathSeparator}models';
+  }
+
+  void setActiveTts(String id) {
+    _activeTtsId = id;
+    notifyListeners();
+  }
+
+  void setActiveStt(String id) {
+    _activeSttId = id;
+    notifyListeners();
+  }
+
+  bool isTtsModelDownloaded(TtsVoiceModel model) {
+    if (model.isVirtual && model.baseModelId != null) {
+      // Virtual model is "downloaded" if its base model is downloaded
+      final base = availableTtsModels.where((m) => m.id == model.baseModelId).firstOrNull;
+      if (base != null) return isTtsModelDownloaded(base);
+      return false;
+    }
+    final dir = '$_modelsPath${Platform.pathSeparator}${model.extractedDir}';
+    final onnx = File('$dir${Platform.pathSeparator}${model.onnxFile}');
+    final tokens = File('$dir${Platform.pathSeparator}tokens.txt');
+    final espeak = Directory('$dir${Platform.pathSeparator}espeak-ng-data');
+    return onnx.existsSync() && tokens.existsSync() && espeak.existsSync();
+  }
+
+  bool get isRoboticVoice => _activeTtsId == 'tr_TR-robotik';
+
+  bool isSttModelDownloaded(SttModelOption model) {
+    final dir = '$_modelsPath${Platform.pathSeparator}stt-${model.id}';
+    return model.files.keys.every((f) => File('$dir${Platform.pathSeparator}$f').existsSync());
+  }
+
+  bool get isTtsModelReady => isTtsModelDownloaded(activeTtsModel);
+  bool get isSttModelReady => isSttModelDownloaded(activeSttModel);
+  bool get areModelsReady => isTtsModelReady && isSttModelReady;
+
+  Future<bool> downloadAllModels() async {
+    _isDownloading = true;
+    notifyListeners();
+
+    try {
+      await Directory(_modelsPath).create(recursive: true);
+
+      // Download active TTS
+      if (!isTtsModelReady) {
+        _statusMessage = 'TTS modeli indiriliyor...';
+        notifyListeners();
+        await _downloadAndExtractTts(activeTtsModel);
+      }
+
+      // Download active STT
+      if (!isSttModelReady) {
+        _statusMessage = 'STT modeli indiriliyor...';
+        notifyListeners();
+        await _downloadSttModel(activeSttModel);
+      }
+
+      _statusMessage = 'Tüm modeller hazır!';
+      _isDownloading = false;
+      _currentProgress = null;
+      notifyListeners();
+      return true;
+    } catch (e) {
+      debugPrint('Model download error: $e');
+      _statusMessage = 'İndirme hatası: $e';
+      _isDownloading = false;
+      notifyListeners();
+      return false;
+    }
+  }
+
+  Future<bool> downloadTtsModel(TtsVoiceModel model) async {
+    _isDownloading = true;
+    _statusMessage = '${model.name} indiriliyor...';
+    notifyListeners();
+    try {
+      await Directory(_modelsPath).create(recursive: true);
+      await _downloadAndExtractTts(model);
+      _statusMessage = '${model.name} hazır!';
+      _isDownloading = false;
+      _currentProgress = null;
+      notifyListeners();
+      return true;
+    } catch (e) {
+      _statusMessage = 'Hata: $e';
+      _isDownloading = false;
+      notifyListeners();
+      return false;
+    }
+  }
+
+  Future<bool> downloadSttModelOption(SttModelOption model) async {
+    _isDownloading = true;
+    _statusMessage = '${model.name} indiriliyor...';
+    notifyListeners();
+    try {
+      await Directory(_modelsPath).create(recursive: true);
+      await _downloadSttModel(model);
+      _statusMessage = '${model.name} hazır!';
+      _isDownloading = false;
+      _currentProgress = null;
+      notifyListeners();
+      return true;
+    } catch (e) {
+      _statusMessage = 'Hata: $e';
+      _isDownloading = false;
+      notifyListeners();
+      return false;
+    }
+  }
+
+  Future<void> _downloadAndExtractTts(TtsVoiceModel model) async {
+    final archivePath = '$_modelsPath${Platform.pathSeparator}${model.id}.tar.bz2';
+    final archiveFile = File(archivePath);
+
+    if (isTtsModelDownloaded(model)) {
+      debugPrint('TTS model ${model.id} already extracted');
+      return;
+    }
+
+    if (!archiveFile.existsSync() || archiveFile.lengthSync() < 1000) {
+      await _downloadFile(
+        url: model.archiveUrl,
+        savePath: archivePath,
+        modelName: 'TTS',
+        fileName: '${model.id}.tar.bz2',
+      );
+    }
+
+    _currentProgress = ModelDownloadProgress(
+      modelName: 'TTS', fileName: 'Arşiv çıkartılıyor...',
+      bytesReceived: 0, totalBytes: 0, isExtracting: true,
+    );
+    notifyListeners();
+
+    // Cross-platform archive extraction using Dart archive package
+    await _extractTarBz2(archivePath, _modelsPath);
+
+    try { await archiveFile.delete(); } catch (_) {}
+  }
+
+  Future<void> _downloadSttModel(SttModelOption model) async {
+    final dir = '$_modelsPath${Platform.pathSeparator}stt-${model.id}';
+    await Directory(dir).create(recursive: true);
+
+    for (final entry in model.files.entries) {
+      await _downloadFile(
+        url: entry.value,
+        savePath: '$dir${Platform.pathSeparator}${entry.key}',
+        modelName: 'STT',
+        fileName: entry.key,
+      );
+    }
+  }
+
+  Future<void> _downloadFile({
+    required String url,
+    required String savePath,
+    required String modelName,
+    required String fileName,
+  }) async {
+    final file = File(savePath);
+    if (file.existsSync() && file.lengthSync() > 0) {
+      debugPrint('Skipping $fileName - already exists');
+      return;
+    }
+
+    debugPrint('Downloading $fileName from $url');
+
+    final client = HttpClient();
+    try {
+      final request = await client.getUrl(Uri.parse(url));
+      final response = await request.close();
+
+      if (response.statusCode == 302 || response.statusCode == 301) {
+        final redirectUrl = response.headers.value('location');
+        if (redirectUrl != null) {
+          await response.drain<void>();
+          final redirectRequest = await client.getUrl(Uri.parse(redirectUrl));
+          final redirectResponse = await redirectRequest.close();
+          await _saveResponse(redirectResponse, file, modelName, fileName);
+          return;
+        }
+      }
+
+      if (response.statusCode != 200) {
+        await response.drain<void>();
+        throw Exception('HTTP ${response.statusCode} for $fileName');
+      }
+
+      await _saveResponse(response, file, modelName, fileName);
+    } finally {
+      client.close();
+    }
+  }
+
+  Future<void> _saveResponse(
+    HttpClientResponse response,
+    File file,
+    String modelName,
+    String fileName,
+  ) async {
+    final totalBytes = response.contentLength;
+    var bytesReceived = 0;
+
+    final sink = file.openWrite();
+    try {
+      await for (final chunk in response) {
+        sink.add(chunk);
+        bytesReceived += chunk.length;
+
+        _currentProgress = ModelDownloadProgress(
+          modelName: modelName,
+          fileName: fileName,
+          bytesReceived: bytesReceived,
+          totalBytes: totalBytes,
+        );
+        notifyListeners();
+      }
+    } finally {
+      await sink.close();
+    }
+
+    debugPrint('Downloaded $fileName (${(bytesReceived / 1024 / 1024).toStringAsFixed(1)} MB)');
+  }
+
+  Future<void> _extractTarBz2(String archivePath, String outputDir) async {
+    final bytes = await File(archivePath).readAsBytes();
+    // Decompress bz2, then decode tar
+    final decompressed = BZip2Decoder().decodeBytes(bytes);
+    final archive = TarDecoder().decodeBytes(decompressed);
+
+    for (final file in archive.files) {
+      final filePath = '$outputDir${Platform.pathSeparator}${file.name}';
+      if (file.isFile) {
+        final outFile = File(filePath);
+        await outFile.parent.create(recursive: true);
+        await outFile.writeAsBytes(file.content as List<int>);
+      } else {
+        await Directory(filePath).create(recursive: true);
+      }
+    }
+    debugPrint('Extracted ${archive.files.length} files from archive');
+  }
+
+  Future<void> deleteModels() async {
+    try {
+      final modelsDir = Directory(_modelsPath);
+      if (modelsDir.existsSync()) {
+        await modelsDir.delete(recursive: true);
+      }
+      notifyListeners();
+    } catch (e) {
+      debugPrint('Delete models error: $e');
+    }
+  }
+}
