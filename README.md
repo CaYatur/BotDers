@@ -12,6 +12,9 @@
 
 **BotDers**, okullar, sınıflar ve öğrenciler için geliştirilmiş **tamamen çevrimdışı (offline)** çalışan yapay zeka destekli, sesli ve animasyonlu interaktif ders programı asistanıdır.
 
+> [!NOTE]
+> **Yapay Zeka Mimarisi:** BotDers, yapay zeka olarak bir dil modeli (LLM) **içermez**. Yapay zeka yetenekleri tamamen cihaz üzerinde çalışan yerel ses işleme modellerinden (**OpenAI Whisper STT** ve **Piper VITS TTS**) oluşur. Diyalog ve ders programı sorguları deterministik, hızlı ve güvenli yerel kural motoru ile gerçekleştirilir.
+
 Cihaz üzerinde yerel olarak koşan konuşma tanıma (STT) ve Türkçe ses sentezleme (TTS) modelleri sayesinde internet bağlantısına ihtiyaç duymadan öğrenci isimlerini anlar, ders programlarını sorgular, sıradaki dersleri bildirir ve eğlenceli sohbetler gerçekleştirir.
 
 ---
