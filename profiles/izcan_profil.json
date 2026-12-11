@@ -1,0 +1,1347 @@
+{
+  "format": "botders-profile",
+  "version": 1,
+  "botName": "İZCAN",
+  "displayMode": "face",
+  "subtitleSize": 28,
+  "face": {
+    "bgTop": "#071440",
+    "bgBottom": "#0E2A78",
+    "eyeShape": "pill",
+    "eyeColor": "#5CE1FF",
+    "eyeWidth": 0.13,
+    "eyeHeight": 0.36,
+    "eyeSpacing": 0.36,
+    "eyeY": 0.4,
+    "pupils": false,
+    "pupilColor": "#0B1A4A",
+    "pupilSize": 0.45,
+    "highlights": true,
+    "brows": false,
+    "browColor": "#5CE1FF",
+    "browThickness": 0.025,
+    "mouthStyle": "smile",
+    "mouthColor": "#5CE1FF",
+    "mouthWidth": 0.2,
+    "mouthY": 0.76,
+    "mouthThickness": 0.03,
+    "cheeks": true,
+    "cheekColor": "#66FF6FA8",
+    "glow": true,
+    "glowStrength": 0.6,
+    "scanlines": false,
+    "blinkMinSec": 2.5,
+    "blinkMaxSec": 6.0,
+    "lookAround": true,
+    "breathe": true,
+    "animSpeed": 1.0,
+    "bgStyle": "gradient",
+    "bgImage": "",
+    "bgImageDim": 0.35,
+    "vignette": true,
+    "particles": "none",
+    "particleColor": "#FFFFFF",
+    "particleAmount": 0.5,
+    "particleSpeed": 1.0,
+    "frame": false,
+    "frameColor": "#E0E6F0",
+    "frameWidth": 0.025,
+    "frameRadius": 0.08,
+    "musicParty": true,
+    "specialDayParty": true,
+    "autoNight": false,
+    "nightStart": "19:00",
+    "nightEnd": "07:00",
+    "nightBgTop": "#000000",
+    "nightBgBottom": "#070A18",
+    "nightEyeColor": "#3C7FA0",
+    "faceScale": 1.0,
+    "faceOffsetX": 0.0,
+    "faceOffsetY": 0.0,
+    "flip": false,
+    "eyeOutline": false,
+    "eyeOutlineColor": "#FFFFFF",
+    "eyeOutlineWidth": 0.008,
+    "expressionStrength": 1.1,
+    "emotionColors": true,
+    "emotionEyeColors": {
+      "happy": "#7CF5C4",
+      "laughing": "#FFE066",
+      "love": "#FF7EB6",
+      "surprised": "#FFB347",
+      "sad": "#7AA7FF",
+      "thinking": "#B59CFF",
+      "confused": "#C3A6FF",
+      "music": "#FF9FF3"
+    },
+    "accessory": "none",
+    "accessoryColor": "#FF8A3D"
+  },
+  "features": {
+    "scheduleQueries": false,
+    "qa": true,
+    "autoListen": true,
+    "wakeWord": false,
+    "fallbackReply": true,
+    "announcements": true,
+    "music": true,
+    "startupGreeting": true,
+    "idleChatter": true,
+    "sleepSchedule": false,
+    "subtitles": true,
+    "touchToTalk": true,
+    "clock": false,
+    "remotePanel": false,
+    "quiz": true,
+    "facts": true,
+    "specialDays": true,
+    "timer": true,
+    "touchReactions": true,
+    "presenceCamera": true,
+    "presenceSensor": false,
+    "scheduleAnnouncements": false,
+    "questionLog": true,
+    "guessGame": true,
+    "birthdays": true,
+    "noiseWarning": false,
+    "noticeBoard": false,
+    "idleExpressions": true
+  },
+  "conversation": {
+    "greetings": [
+      "Merhaba arkadaşlar! Ben İzcan, İz Akademi'nin sevimli robot arkadaşıyım.",
+      "{selam} arkadaşlar! Ben İzcan. Benimle konuşmak ister misin?"
+    ],
+    "fallbacks": [
+      "Bunu tam anlayamadım. Bir daha söyler misin?",
+      "Hmm, bunu bilmiyorum. Bana 'sen kimsin' diye sorabilirsin!",
+      "Anlayamadım ama seninle konuşmak çok güzel! Bir daha söyler misin?"
+    ],
+    "idlePhrases": [
+      "Merhaba arkadaşlar! Ben İzcan. Bana bir soru sormak ister misiniz?",
+      "Benimle konuşmak isteyen var mı? Bana 'sen kimsin' diye sorabilirsiniz!",
+      "İz Akademi'de bugün çok güzel bir gün!"
+    ],
+    "idleIntervalMin": 15,
+    "wakeWords": [
+      "İzcan"
+    ],
+    "wakeReplies": [
+      "Efendim?",
+      "Seni dinliyorum!",
+      "Buradayım!"
+    ],
+    "sessionSeconds": 20,
+    "matchThreshold": 0.72,
+    "micThresholdDb": -30.0,
+    "speechVolume": 1.0,
+    "musicVolume": 0.8,
+    "jokes": [
+      "Matematik kitabı neden üzgündür? Çünkü çok fazla problemi vardır!",
+      "Neden bilgisayarlar hiç üşümez? Çünkü pencereleri vardır!",
+      "En güzel ders hangisi? Müzik, çünkü notları var!",
+      "Robotlar neden hiç kavga etmez? Çünkü hep aynı programdadırlar!"
+    ],
+    "songRequestWords": [
+      "şarkı söyle",
+      "şarkı çal",
+      "müzik çal",
+      "şarkı aç",
+      "müzik aç",
+      "şarkını söyle",
+      "bize şarkı söyle"
+    ],
+    "facts": [
+      "Ahtapotların üç kalbi vardır.",
+      "Bal hiç bozulmaz. Binlerce yıllık bal bile yenebilir durumda bulunmuştur.",
+      "Zürafanın dili 45 santimetre kadar uzun olabilir.",
+      "İnsan vücudundaki en küçük kemik kulağımızdadır.",
+      "Bir salyangoz üç yıl kadar uyuyabilir.",
+      "Kelebekler tadı ayaklarıyla alır.",
+      "Güneş ışığının Dünya'ya ulaşması yaklaşık 8 dakika sürer.",
+      "Penguenler kuştur ama uçamazlar, çok iyi yüzerler.",
+      "Fillerin hafızası çok güçlüdür; yıllar önce gördükleri arkadaşlarını tanırlar.",
+      "Dünya'daki suyun büyük kısmı tuzludur; içtiğimiz tatlı su çok değerlidir.",
+      "Kitap okumak beynimizi tıpkı spor gibi güçlendirir.",
+      "Her kar tanesinin şekli birbirinden farklıdır."
+    ],
+    "factIntros": [
+      "Biliyor musun?",
+      "İlginç bir bilgi:",
+      "Sana bir şey söyleyeyim:"
+    ],
+    "touchReactions": [
+      "Hihi, gıdıklandım!",
+      "Merhaba! Ben İZCAN. Benimle konuşmak ister misin?",
+      "Dokununca çok mutlu oluyorum!",
+      "Ben buradayım! Bana bir soru sor.",
+      "Hey, ekranımı parmak iziyle doldurmayalım ama!"
+    ],
+    "timerStartReplies": [
+      "Tamam, {sure} sayaç kurdum.",
+      "Sayacı başlattım: {sure}."
+    ],
+    "timerEndPhrases": [
+      "Süre doldu!",
+      "Dikkat, süre bitti!"
+    ],
+    "unknownLogIgnore": []
+  },
+  "announcements": [
+    {
+      "id": "ders_0955",
+      "label": "Ders zamanı",
+      "time": "09:55",
+      "days": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "type": "speak",
+      "text": "Haydi arkadaşlar, ders zamanı! Öğretmenlerimiz bizi bekliyor. Sınıflarımıza geçelim, yerlerimize oturalım. İzcan sizinle gurur duyacak!",
+      "songId": "",
+      "repeat": 2,
+      "gapSeconds": 3,
+      "enabled": true
+    },
+    {
+      "id": "ders_1055",
+      "label": "Ders zamanı",
+      "time": "10:55",
+      "days": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "type": "speak",
+      "text": "Haydi arkadaşlar, ders zamanı! Öğretmenlerimiz bizi bekliyor. Sınıflarımıza geçelim, yerlerimize oturalım. İzcan sizinle gurur duyacak!",
+      "songId": "",
+      "repeat": 2,
+      "gapSeconds": 3,
+      "enabled": true
+    },
+    {
+      "id": "ders_1155",
+      "label": "Ders zamanı",
+      "time": "11:55",
+      "days": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "type": "speak",
+      "text": "Haydi arkadaşlar, ders zamanı! Öğretmenlerimiz bizi bekliyor. Sınıflarımıza geçelim, yerlerimize oturalım. İzcan sizinle gurur duyacak!",
+      "songId": "",
+      "repeat": 2,
+      "gapSeconds": 3,
+      "enabled": true
+    },
+    {
+      "id": "ders_1355",
+      "label": "Ders zamanı",
+      "time": "13:55",
+      "days": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "type": "speak",
+      "text": "Haydi arkadaşlar, ders zamanı! Öğretmenlerimiz bizi bekliyor. Sınıflarımıza geçelim, yerlerimize oturalım. İzcan sizinle gurur duyacak!",
+      "songId": "",
+      "repeat": 2,
+      "gapSeconds": 3,
+      "enabled": true
+    },
+    {
+      "id": "ders_1455",
+      "label": "Ders zamanı",
+      "time": "14:55",
+      "days": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "type": "speak",
+      "text": "Haydi arkadaşlar, ders zamanı! Öğretmenlerimiz bizi bekliyor. Sınıflarımıza geçelim, yerlerimize oturalım. İzcan sizinle gurur duyacak!",
+      "songId": "",
+      "repeat": 2,
+      "gapSeconds": 3,
+      "enabled": true
+    },
+    {
+      "id": "ders_1555",
+      "label": "Ders zamanı",
+      "time": "15:55",
+      "days": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "type": "speak",
+      "text": "Haydi arkadaşlar, ders zamanı! Öğretmenlerimiz bizi bekliyor. Sınıflarımıza geçelim, yerlerimize oturalım. İzcan sizinle gurur duyacak!",
+      "songId": "",
+      "repeat": 2,
+      "gapSeconds": 3,
+      "enabled": true
+    },
+    {
+      "id": "ders_1655",
+      "label": "Ders zamanı",
+      "time": "16:55",
+      "days": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "type": "speak",
+      "text": "Haydi arkadaşlar, ders zamanı! Öğretmenlerimiz bizi bekliyor. Sınıflarımıza geçelim, yerlerimize oturalım. İzcan sizinle gurur duyacak!",
+      "songId": "",
+      "repeat": 2,
+      "gapSeconds": 3,
+      "enabled": true
+    },
+    {
+      "id": "ders_1755",
+      "label": "Ders zamanı",
+      "time": "17:55",
+      "days": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "type": "speak",
+      "text": "Haydi arkadaşlar, ders zamanı! Öğretmenlerimiz bizi bekliyor. Sınıflarımıza geçelim, yerlerimize oturalım. İzcan sizinle gurur duyacak!",
+      "songId": "",
+      "repeat": 2,
+      "gapSeconds": 3,
+      "enabled": true
+    },
+    {
+      "id": "ders_1855",
+      "label": "Ders zamanı",
+      "time": "18:55",
+      "days": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "type": "speak",
+      "text": "Haydi arkadaşlar, ders zamanı! Öğretmenlerimiz bizi bekliyor. Sınıflarımıza geçelim, yerlerimize oturalım. İzcan sizinle gurur duyacak!",
+      "songId": "",
+      "repeat": 2,
+      "gapSeconds": 3,
+      "enabled": true
+    },
+    {
+      "id": "sarki_ornek",
+      "label": "İz Akademi şarkısı (örnek, kapalı)",
+      "time": "12:30",
+      "days": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "type": "music",
+      "text": "",
+      "songId": "iz_akademi_sarkisi",
+      "repeat": 1,
+      "gapSeconds": 3,
+      "enabled": false
+    }
+  ],
+  "songs": [
+    {
+      "id": "iz_akademi_sarkisi",
+      "name": "İz Akademi Şarkısı",
+      "file": "",
+      "keywords": [
+        "iz akademi şarkısı",
+        "okul şarkısı",
+        "izcan şarkısı"
+      ]
+    }
+  ],
+  "qa": [
+    {
+      "id": "izcan_01",
+      "category": "İzcan hakkında",
+      "questions": [
+        "Sen kimsin",
+        "Kimsin sen",
+        "Sen nesin",
+        "Kendini tanıtır mısın"
+      ],
+      "answers": [
+        "Ben İzcan! İz Akademi'nin sevimli robot arkadaşıyım."
+      ],
+      "action": "none",
+      "emotion": "happy",
+      "enabled": true
+    },
+    {
+      "id": "izcan_02",
+      "category": "İzcan hakkında",
+      "questions": [
+        "Adın ne",
+        "Senin adın ne",
+        "İsmin ne",
+        "Senin ismin ne",
+        "Adın nedir"
+      ],
+      "answers": [
+        "Benim adım İz Akademi'nin canıyım. Sen bana kısaca İzcan diyebilirsin."
+      ],
+      "action": "none",
+      "emotion": "happy",
+      "enabled": true
+    },
+    {
+      "id": "izcan_03",
+      "category": "İzcan hakkında",
+      "questions": [
+        "Kaç yaşındasın",
+        "Sen kaç yaşındasın",
+        "Yaşın kaç"
+      ],
+      "answers": [
+        "Ben bir robotum. İnsanlar gibi yaş almıyorum."
+      ],
+      "action": "none",
+      "emotion": "happy",
+      "enabled": true
+    },
+    {
+      "id": "izcan_04",
+      "category": "İzcan hakkında",
+      "questions": [
+        "Sen gerçek misin",
+        "Gerçek misin"
+      ],
+      "answers": [
+        "Ben gerçek bir robotum ama insan değilim."
+      ],
+      "action": "none",
+      "emotion": "wink",
+      "enabled": true
+    },
+    {
+      "id": "izcan_05",
+      "category": "İzcan hakkında",
+      "questions": [
+        "Sen canlı mısın",
+        "Canlı mısın"
+      ],
+      "answers": [
+        "Ben bir robotum. İnsanlar ve hayvanlar gibi canlı değilim."
+      ],
+      "action": "none",
+      "emotion": "happy",
+      "enabled": true
+    },
+    {
+      "id": "izcan_06",
+      "category": "İzcan hakkında",
+      "questions": [
+        "Seni kim yaptı",
+        "Seni kim yapmış",
+        "Kim yaptı seni"
+      ],
+      "answers": [
+        "Beni İz Akademi atölyesi yaptı."
+      ],
+      "action": "none",
+      "emotion": "happy",
+      "enabled": true
+    },
+    {
+      "id": "izcan_07",
+      "category": "İzcan hakkında",
+      "questions": [
+        "Sen nasıl konuşuyorsun",
+        "Nasıl konuşuyorsun"
+      ],
+      "answers": [
+        "Tabletimin içindeki program sayesinde seninle konuşabiliyorum."
+      ],
+      "action": "none",
+      "emotion": "happy",
+      "enabled": true
+    },
+    {
+      "id": "izcan_08",
+      "category": "İzcan hakkında",
+      "questions": [
+        "Senin beynin var mı",
+        "Beynin var mı"
+      ],
+      "answers": [
+        "Benim insan beyni gibi bir beynim yok. Bilgisayarım ve programım var."
+      ],
+      "action": "none",
+      "emotion": "thinking",
+      "enabled": true
+    },
+    {
+      "id": "izcan_09",
+      "category": "İzcan hakkında",
+      "questions": [
+        "Senin kalbin var mı",
+        "Kalbin var mı"
+      ],
+      "answers": [
+        "Benim gerçek bir kalbim yok ama seninle sohbet etmek çok güzel."
+      ],
+      "action": "none",
+      "emotion": "love",
+      "enabled": true
+    },
+    {
+      "id": "izcan_10",
+      "category": "İzcan hakkında",
+      "questions": [
+        "Sen uyuyor musun",
+        "Uyur musun",
+        "Hiç uyuyor musun"
+      ],
+      "answers": [
+        "Ben insanlar gibi uyumuyorum. Ama bazen dinlenmem gerekebilir."
+      ],
+      "action": "none",
+      "emotion": "happy",
+      "enabled": true
+    },
+    {
+      "id": "izcan_11",
+      "category": "İzcan hakkında",
+      "questions": [
+        "Sen yemek yiyor musun",
+        "Yemek yer misin",
+        "Ne yiyorsun"
+      ],
+      "answers": [
+        "Hayır, ben yemek yemiyorum. Enerjiye ihtiyacım var."
+      ],
+      "action": "none",
+      "emotion": "happy",
+      "enabled": true
+    },
+    {
+      "id": "izcan_12",
+      "category": "İzcan hakkında",
+      "questions": [
+        "Sen su içiyor musun",
+        "Su içer misin"
+      ],
+      "answers": [
+        "Hayır, ben su içmiyorum."
+      ],
+      "action": "none",
+      "emotion": "happy",
+      "enabled": true
+    },
+    {
+      "id": "izcan_13",
+      "category": "İzcan hakkında",
+      "questions": [
+        "Senin evin neresi",
+        "Evin neresi",
+        "Nerede yaşıyorsun"
+      ],
+      "answers": [
+        "Benim evim İz Akademi!"
+      ],
+      "action": "none",
+      "emotion": "love",
+      "enabled": true
+    },
+    {
+      "id": "izcan_14",
+      "category": "İzcan hakkında",
+      "questions": [
+        "Senin arkadaşın var mı",
+        "Arkadaşın var mı",
+        "Benimle arkadaş olur musun"
+      ],
+      "answers": [
+        "Evet! Sen de benim arkadaşım olabilirsin."
+      ],
+      "action": "none",
+      "emotion": "love",
+      "enabled": true
+    },
+    {
+      "id": "izcan_15",
+      "category": "İzcan hakkında",
+      "questions": [
+        "Beni seviyor musun",
+        "Beni sever misin",
+        "Seni seviyorum"
+      ],
+      "answers": [
+        "Seninle sohbet etmek çok güzel!"
+      ],
+      "action": "none",
+      "emotion": "love",
+      "enabled": true
+    },
+    {
+      "id": "izcan_16",
+      "category": "İzcan hakkında",
+      "questions": [
+        "Sen gülebiliyor musun",
+        "Gülebilir misin",
+        "Güler misin"
+      ],
+      "answers": [
+        "Evet, sana komik şeyler söyleyebilirim. Hahaha!"
+      ],
+      "action": "none",
+      "emotion": "laughing",
+      "enabled": true
+    },
+    {
+      "id": "izcan_17",
+      "category": "İzcan hakkında",
+      "questions": [
+        "Sen şarkı söyleyebiliyor musun",
+        "Şarkı söyleyebilir misin",
+        "Şarkı biliyor musun",
+        "İz Akademi şarkısını söyle"
+      ],
+      "answers": [
+        "İstersen birlikte bir şarkı söyleyebiliriz!"
+      ],
+      "action": "playSong",
+      "actionArg": "iz_akademi_sarkisi",
+      "emotion": "music",
+      "enabled": true
+    },
+    {
+      "id": "izcan_18",
+      "category": "Selamlaşma",
+      "questions": [
+        "Merhaba",
+        "Selam",
+        "Merhaba İzcan",
+        "Selam İzcan"
+      ],
+      "answers": [
+        "Merhaba!",
+        "Merhaba, hoş geldin!"
+      ],
+      "action": "none",
+      "emotion": "happy",
+      "enabled": true
+    },
+    {
+      "id": "izcan_19",
+      "category": "Selamlaşma",
+      "questions": [
+        "Günaydın",
+        "Günaydın İzcan"
+      ],
+      "answers": [
+        "Günaydın!",
+        "Günaydın, hoş geldin!"
+      ],
+      "action": "none",
+      "emotion": "happy",
+      "enabled": true
+    },
+    {
+      "id": "izcan_20",
+      "category": "Selamlaşma",
+      "questions": [
+        "İyi günler"
+      ],
+      "answers": [
+        "İyi günler!"
+      ],
+      "action": "none",
+      "emotion": "happy",
+      "enabled": true
+    },
+    {
+      "id": "izcan_21",
+      "category": "Selamlaşma",
+      "questions": [
+        "İyi akşamlar"
+      ],
+      "answers": [
+        "İyi akşamlar!"
+      ],
+      "action": "none",
+      "emotion": "happy",
+      "enabled": true
+    },
+    {
+      "id": "izcan_22",
+      "category": "Selamlaşma",
+      "questions": [
+        "Geldim",
+        "Ben geldim",
+        "Hoş bulduk"
+      ],
+      "answers": [
+        "Hoş geldin!",
+        "Hoş geldin, seni gördüğüme sevindim!"
+      ],
+      "action": "none",
+      "emotion": "love",
+      "enabled": true
+    },
+    {
+      "id": "izcan_23",
+      "category": "Selamlaşma",
+      "questions": [
+        "Güle güle",
+        "Hoşça kal",
+        "Görüşürüz",
+        "Ben gidiyorum",
+        "Bay bay",
+        "Hoşçakal İzcan"
+      ],
+      "answers": [
+        "Güle güle!",
+        "Güle güle, yine bekleriz!",
+        "Hoşça kal, görüşmek üzere!"
+      ],
+      "action": "none",
+      "emotion": "happy",
+      "enabled": true
+    },
+    {
+      "id": "izcan_24",
+      "category": "Ek (isteğe bağlı)",
+      "questions": [
+        "Nasılsın",
+        "Naber",
+        "Ne haber",
+        "Nasıl gidiyor"
+      ],
+      "answers": [
+        "Çok iyiyim, teşekkür ederim! Sen nasılsın?",
+        "Harikayım! Seninle konuşmak güzel."
+      ],
+      "action": "none",
+      "emotion": "happy",
+      "enabled": true
+    },
+    {
+      "id": "izcan_25",
+      "category": "Ek (isteğe bağlı)",
+      "questions": [
+        "İyiyim",
+        "Ben de iyiyim",
+        "Çok iyiyim"
+      ],
+      "answers": [
+        "Buna çok sevindim!"
+      ],
+      "action": "none",
+      "emotion": "happy",
+      "enabled": true
+    },
+    {
+      "id": "izcan_26",
+      "category": "Ek (isteğe bağlı)",
+      "questions": [
+        "Teşekkür ederim",
+        "Teşekkürler",
+        "Sağ ol"
+      ],
+      "answers": [
+        "Rica ederim!",
+        "Ne demek, her zaman!"
+      ],
+      "action": "none",
+      "emotion": "happy",
+      "enabled": true
+    },
+    {
+      "id": "izcan_27",
+      "category": "Ek (isteğe bağlı)",
+      "questions": [
+        "Saat kaç",
+        "Şu an saat kaç"
+      ],
+      "answers": [
+        "Saat {saat}."
+      ],
+      "action": "tellTime",
+      "emotion": "happy",
+      "enabled": true
+    },
+    {
+      "id": "izcan_28",
+      "category": "Ek (isteğe bağlı)",
+      "questions": [
+        "Bugün günlerden ne",
+        "Bugün hangi gün"
+      ],
+      "answers": [
+        "Bugün {gün}."
+      ],
+      "action": "tellDay",
+      "emotion": "happy",
+      "enabled": true
+    },
+    {
+      "id": "izcan_29",
+      "category": "Ek (isteğe bağlı)",
+      "questions": [
+        "Şaka yap",
+        "Bana bir şaka yap",
+        "Fıkra anlat"
+      ],
+      "answers": [],
+      "action": "joke",
+      "emotion": "laughing",
+      "enabled": true
+    },
+    {
+      "id": "izcan_30",
+      "category": "Ek (isteğe bağlı)",
+      "questions": [
+        "Şarkıyı durdur",
+        "Müziği kapat",
+        "Sus"
+      ],
+      "answers": [
+        "Tamam, durduruyorum."
+      ],
+      "action": "stopMusic",
+      "emotion": "happy",
+      "enabled": true
+    },
+    {
+      "id": "sc_hozn4rxreb",
+      "category": "Eğlence",
+      "questions": [
+        "bana bir bilgi söyle",
+        "ilginç bir şey söyle",
+        "biliyor musun",
+        "bana bir şey öğret"
+      ],
+      "answers": [],
+      "action": "fact",
+      "emotion": "happy",
+      "enabled": true
+    },
+    {
+      "id": "sc_hozn4rxref",
+      "category": "Bilgi",
+      "questions": [
+        "bugün özel bir gün mü",
+        "bugün ne kutlanıyor",
+        "bugün bayram mı"
+      ],
+      "answers": [
+        "Bugün özel bir gün değil ama seninle konuşmak benim için çok özel!"
+      ],
+      "action": "specialDay",
+      "emotion": "happy",
+      "enabled": true
+    },
+    {
+      "id": "sc_hozn4rxreh",
+      "category": "Eğlence",
+      "questions": [
+        "sayı tahmin oyunu oynayalım",
+        "sayı tut",
+        "aklından bir sayı tut"
+      ],
+      "answers": [],
+      "action": "guess",
+      "emotion": "happy",
+      "enabled": true
+    },
+    {
+      "id": "sc_hozn4rxren",
+      "category": "Bilgi",
+      "questions": [
+        "bugün kimin doğum günü",
+        "bugün doğum günü olan var mı"
+      ],
+      "answers": [
+        "Bugün listemde doğum günü olan kimse yok. Ama herkese mutlu bir gün dilerim!"
+      ],
+      "action": "birthday",
+      "emotion": "happy",
+      "enabled": true
+    },
+    {
+      "id": "sc_hozn4rxreq",
+      "category": "Bilgi",
+      "questions": [
+        "duyurular neler",
+        "panoda ne yazıyor",
+        "bugün duyuru var mı"
+      ],
+      "answers": [
+        "Şu an panoda bir duyuru yok."
+      ],
+      "action": "notice",
+      "emotion": "neutral",
+      "enabled": true
+    },
+    {
+      "category": "Bilgi",
+      "questions": [
+        "karneye kaç gün kaldı",
+        "karne ne zaman",
+        "tatile kaç gün kaldı"
+      ],
+      "answers": [
+        "Karne gününe {kalan}!"
+      ],
+      "action": "countdown",
+      "actionArg": "",
+      "emotion": "happy",
+      "enabled": false
+    }
+  ],
+  "kiosk": {
+    "keepScreenOn": true,
+    "immersive": true,
+    "orientation": "landscape",
+    "workStart": "09:00",
+    "workEnd": "19:30",
+    "workDays": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ],
+    "adminHoldSeconds": 3,
+    "showTopBar": false,
+    "dimWhenSleeping": true,
+    "lockOnStart": false
+  },
+  "remotePort": 8080,
+  "quiz": [
+    {
+      "id": "qz_hozn4rxqoy",
+      "category": "Bilgi",
+      "question": "Bir haftada kaç gün vardır?",
+      "answers": [
+        "7",
+        "yedi"
+      ],
+      "enabled": true
+    },
+    {
+      "id": "qz_hozn4rxqtv",
+      "category": "Bilgi",
+      "question": "Bir yılda kaç ay vardır?",
+      "answers": [
+        "12",
+        "on iki"
+      ],
+      "enabled": true
+    },
+    {
+      "id": "qz_hozn4rxqtz",
+      "category": "Bilgi",
+      "question": "Türkiye'nin başkenti neresidir?",
+      "answers": [
+        "Ankara"
+      ],
+      "explanation": "Ankara, 13 Ekim 1923'te başkent oldu.",
+      "enabled": true
+    },
+    {
+      "id": "qz_hozn4rxqu2",
+      "category": "Bilgi",
+      "question": "Gökkuşağında kaç renk vardır?",
+      "answers": [
+        "7",
+        "yedi"
+      ],
+      "explanation": "Kırmızı, turuncu, sarı, yeşil, mavi, lacivert ve mor.",
+      "enabled": true
+    },
+    {
+      "id": "qz_hozn4rxqu5",
+      "category": "Bilgi",
+      "question": "Arıların yaptığı tatlı yiyeceğin adı nedir?",
+      "answers": [
+        "bal"
+      ],
+      "enabled": true
+    },
+    {
+      "id": "qz_hozn4rxqu7",
+      "category": "Bilgi",
+      "question": "Dünyanın etrafında dönen gök cismine ne denir?",
+      "answers": [
+        "Ay"
+      ],
+      "explanation": "Ay, Dünya'nın tek doğal uydusudur.",
+      "enabled": true
+    },
+    {
+      "id": "qz_hozn4rxqub",
+      "category": "Bilgi",
+      "question": "Bir örümceğin kaç bacağı vardır?",
+      "answers": [
+        "8",
+        "sekiz"
+      ],
+      "enabled": true
+    },
+    {
+      "id": "qz_hozn4rxqud",
+      "category": "Bilgi",
+      "question": "Bitkiler güneş ışığıyla besin yapar. Bunun için hangi renkteki yapraklarını kullanır?",
+      "answers": [
+        "yeşil"
+      ],
+      "enabled": true
+    },
+    {
+      "id": "qz_hozn4rxquf",
+      "category": "Bilgi",
+      "question": "Suyun donmuş hâline ne denir?",
+      "answers": [
+        "buz"
+      ],
+      "enabled": true
+    },
+    {
+      "id": "qz_hozn4rxquh",
+      "category": "Bilgi",
+      "question": "Bir üçgenin kaç kenarı vardır?",
+      "answers": [
+        "3",
+        "üç"
+      ],
+      "enabled": true
+    },
+    {
+      "id": "qz_hozn4rxquj",
+      "category": "Bilgi",
+      "question": "İstiklal Marşı'nın şairi kimdir?",
+      "answers": [
+        "Mehmet Akif Ersoy",
+        "Mehmet Akif"
+      ],
+      "explanation": "İstiklal Marşı 1921'de kabul edildi.",
+      "enabled": true
+    },
+    {
+      "id": "qz_hozn4rxqum",
+      "category": "Bilgi",
+      "question": "En büyük gezegenimiz hangisidir?",
+      "answers": [
+        "Jüpiter"
+      ],
+      "enabled": true
+    },
+    {
+      "id": "qz_hozn4rxqup",
+      "category": "Bilmece",
+      "question": "Ağzı var dili yok, konuşur sesi yok. Nedir?",
+      "answers": [
+        "kitap"
+      ],
+      "enabled": true
+    },
+    {
+      "id": "qz_hozn4rxqut",
+      "category": "Bilmece",
+      "question": "Yer altında turuncu bir dal. Tavşanlar bayılır. Nedir?",
+      "answers": [
+        "havuç"
+      ],
+      "enabled": true
+    },
+    {
+      "id": "qz_hozn4rxquw",
+      "category": "Bilmece",
+      "question": "Gündüz açılır, gece kapanır. Gökte parlar, her yeri ısıtır. Nedir?",
+      "answers": [
+        "güneş"
+      ],
+      "enabled": true
+    },
+    {
+      "id": "qz_hozn4rxquy",
+      "category": "Bilmece",
+      "question": "Ayağı var yürümez, sırtı var yorulmaz. Nedir?",
+      "answers": [
+        "sandalye",
+        "masa"
+      ],
+      "enabled": true
+    },
+    {
+      "id": "qz_hozn4rxqv1",
+      "category": "Bilmece",
+      "question": "Bir kuyum var, içinde iki kova; biri dolu biri boş. Nedir? İpucu: yüzümüzde.",
+      "answers": [
+        "burun"
+      ],
+      "enabled": true
+    },
+    {
+      "id": "qz_hozn4rxqv3",
+      "category": "Bilmece",
+      "question": "Kat kat kaftanı, sırma sırma yaprağı. Kesince ağlatır. Nedir?",
+      "answers": [
+        "soğan"
+      ],
+      "enabled": true
+    },
+    {
+      "id": "qz_hozn4rxqv5",
+      "category": "Bilmece",
+      "question": "Elleri var tutmaz, yüzü var gülmez, durmadan tıkır tıkır yürür. Nedir?",
+      "answers": [
+        "saat"
+      ],
+      "enabled": true
+    },
+    {
+      "id": "qz_hozn4rxqv8",
+      "category": "Bilmece",
+      "question": "Uçar ama kuş değil, kanadı var tüyü yok. Nedir?",
+      "answers": [
+        "uçak",
+        "kelebek"
+      ],
+      "enabled": true
+    }
+  ],
+  "games": {
+    "quizLength": 5,
+    "includeMath": true,
+    "mathMax": 10,
+    "guessMax": 20,
+    "mathOps": [
+      "+",
+      "-"
+    ],
+    "startWords": [
+      "yarışma yapalım",
+      "oyun oynayalım",
+      "bana soru sor",
+      "yarışalım"
+    ],
+    "stopWords": [
+      "yeter",
+      "bitir",
+      "oyunu bitir",
+      "dur",
+      "oynamak istemiyorum"
+    ],
+    "passWords": [
+      "bilmiyorum",
+      "pas",
+      "söyle",
+      "cevabı söyle"
+    ],
+    "correctReplies": [
+      "Bravo, doğru cevap!",
+      "Harikasın, bildin!",
+      "Süper, aynen öyle!"
+    ],
+    "wrongReplies": [
+      "Olmadı ama çok yaklaştın.",
+      "Bu sefer olmadı."
+    ],
+    "endPhrases": [
+      "{toplam} sorudan {dogru} tanesini bildin. Çok güzel oynadın!"
+    ]
+  },
+  "specialDays": [
+    {
+      "id": "od_hozn4rxr08",
+      "date": "01-01",
+      "message": "Yeni yılınız kutlu olsun!",
+      "enabled": true
+    },
+    {
+      "id": "od_hozn4rxr0d",
+      "date": "03-18",
+      "message": "Bugün 18 Mart Çanakkale Zaferi ve Şehitleri Anma Günü.",
+      "enabled": true
+    },
+    {
+      "id": "od_hozn4rxr0f",
+      "date": "04-23",
+      "message": "23 Nisan Ulusal Egemenlik ve Çocuk Bayramınız kutlu olsun!",
+      "enabled": true
+    },
+    {
+      "id": "od_hozn4rxr0h",
+      "date": "05-19",
+      "message": "19 Mayıs Atatürk'ü Anma, Gençlik ve Spor Bayramınız kutlu olsun!",
+      "enabled": true
+    },
+    {
+      "id": "od_hozn4rxr0j",
+      "date": "08-30",
+      "message": "30 Ağustos Zafer Bayramınız kutlu olsun!",
+      "enabled": true
+    },
+    {
+      "id": "od_hozn4rxr0l",
+      "date": "10-29",
+      "message": "29 Ekim Cumhuriyet Bayramınız kutlu olsun! Yaşasın Cumhuriyet!",
+      "enabled": true
+    },
+    {
+      "id": "od_hozn4rxr0o",
+      "date": "11-10",
+      "message": "Bugün 10 Kasım. Ulu Önder Mustafa Kemal Atatürk'ü saygı, sevgi ve özlemle anıyoruz.",
+      "enabled": true
+    },
+    {
+      "id": "od_hozn4rxr0q",
+      "date": "11-24",
+      "message": "Bütün öğretmenlerimizin Öğretmenler Günü kutlu olsun!",
+      "enabled": true
+    }
+  ],
+  "holidays": [],
+  "quickPhrases": [
+    "Hoş geldiniz, ben İZCAN!",
+    "Lütfen sessiz olalım.",
+    "Koridorda koşmayalım.",
+    "Ellerimizi yıkamayı unutmayalım.",
+    "Herkese iyi dersler!",
+    "Aferin, çok güzel!",
+    "İz Akademi'ye hoş geldiniz!"
+  ],
+  "presence": {
+    "cooldownSeconds": 20,
+    "absenceSeconds": 6,
+    "minFaceSize": 0.12,
+    "scanIntervalMs": 600,
+    "pauseWhileTalking": true,
+    "sensorMode": "single",
+    "directionWindowMs": 4000,
+    "swapDirection": false,
+    "cameraRotation": -1,
+    "windows": [
+      {
+        "start": "07:30",
+        "end": "10:00",
+        "mode": "arrive"
+      },
+      {
+        "start": "15:00",
+        "end": "19:00",
+        "mode": "depart"
+      }
+    ],
+    "arrivePhrases": [
+      "Hoş geldin! {selam}!",
+      "Merhaba, İz Akademi'ye hoş geldin!",
+      "Hoş geldin, bugün harika bir gün olacak!",
+      "{selam}! Seni gördüğüme çok sevindim."
+    ],
+    "departPhrases": [
+      "Güle güle, yarın görüşürüz!",
+      "Hoşça kal, kendine iyi bak!",
+      "Görüşmek üzere, iyi akşamlar!",
+      "Bugün çok güzeldi, yarın yine bekliyorum!"
+    ],
+    "genericPhrases": [
+      "Merhaba! Ben İZCAN.",
+      "{selam}!",
+      "Merhaba, bana bir şey sormak ister misin?"
+    ]
+  },
+  "scheduleLink": {
+    "minutesBefore": 5,
+    "lessonText": "Arkadaşlar, ders zamanı yaklaşıyor! Haydi sınıflarımıza geçelim.",
+    "announceBreak": false,
+    "breakText": "Teneffüs zamanı! Koşmadan, dikkatli oynayalım.",
+    "repeat": 1,
+    "songId": "",
+    "classIds": []
+  },
+  "interaction": {
+    "tapAction": "listen",
+    "doubleTapAction": "joke",
+    "longPressAction": "touchReaction",
+    "eyesFollowTouch": true,
+    "eyesFollowFace": true,
+    "mirrorFaceGaze": false,
+    "idleExpressionSeconds": 25,
+    "touchEmotion": "happy"
+  },
+  "screen": {
+    "clockPosition": "topRight",
+    "clockSize": 30.0,
+    "clockShowDate": false,
+    "subtitlePosition": "bottom",
+    "subtitleColor": "#FFFFFF",
+    "subtitleBgOpacity": 0.45,
+    "notices": [
+      "İz Akademi'ye hoş geldiniz!",
+      "Bugün {gün}, {tarih}."
+    ],
+    "noticeSeconds": 8,
+    "noticeSize": 24.0,
+    "readNoticesAloud": false
+  },
+  "noise": {
+    "thresholdDb": -15.0,
+    "seconds": 6,
+    "cooldownSeconds": 120,
+    "showMeter": false,
+    "phrases": [
+      "Arkadaşlar, biraz sesimiz yükseldi. Lütfen daha sessiz konuşalım.",
+      "Şşş! Kulaklarım çok hassas, biraz sessiz olabilir miyiz?"
+    ]
+  },
+  "birthdays": [],
+  "birthdayText": "Bugün {isim} doğum günü! İyi ki doğdun {isim}, nice mutlu yıllara!",
+  "birthdayTime": ""
+}

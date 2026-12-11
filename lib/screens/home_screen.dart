@@ -1,9 +1,23 @@
+import 'dart:async';
+
+import 'dart:io';
+
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../models/face_config.dart';
 import '../services/voice_service.dart';
+import '../models/bot_profile.dart';
+import '../services/ambient_service.dart';
 import '../services/chat_service.dart';
+import '../services/presence_service.dart';
+import '../services/music_service.dart';
+import '../services/profile_service.dart';
+import '../services/robot_state.dart';
+import '../services/scheduler_service.dart';
 import '../services/storage_service.dart';
 import '../widgets/mascot_widget.dart';
+import '../widgets/robot_face.dart';
 import 'admin/admin_login_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -18,6 +32,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
   late AnimationController _pulseController;
   late Animation<double> _pulseAnimation;
   bool _showTextInput = false;
+  Timer? _clockTimer;
 
   @override
   void initState() {
@@ -34,10 +49,15 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
       final chat = context.read<ChatService>();
       chat.greet();
     });
+    // Saat, gece görünümü ve özel gün görünümü için ara ara yenile
+    _clockTimer = Timer.periodic(const Duration(seconds: 20), (_) {
+      if (mounted) setState(() {});
+    });
   }
 
   @override
   void dispose() {
+    _clockTimer?.cancel();
     _pulseController.dispose();
     _textController.dispose();
     super.dispose();
@@ -69,9 +89,409 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
 
   @override
   Widget build(BuildContext context) {
+    final profile = context.watch<ProfileService>().profile;
+    if (profile.displayMode == 'face') return _buildFaceMode(context);
+    return _buildLegacy(context);
+  }
+
+  // ================= Robot yüzü modu (varsayılan) =================
+
+  void _openAdmin() {
+    Navigator.push(context, MaterialPageRoute(builder: (_) => const AdminLoginScreen()));
+  }
+
+  Emotion _faceEmotion(VoiceService voice, RobotState robot, MusicService music) {
+    if (robot.isSleeping) return Emotion.sleeping;
+    if (music.isPlaying) return Emotion.music;
+    final transient = robot.transientEmotion;
+    if (voice.state == VoiceState.listening) {
+      return transient == Emotion.neutral ? Emotion.listening : transient;
+    }
+    if (voice.state == VoiceState.thinking) return Emotion.thinking;
+    if (transient != Emotion.neutral) return transient;
+    if (voice.state == VoiceState.speaking) return Emotion.happy;
+    return Emotion.neutral;
+  }
+
+  Offset? _touchGaze;
+  DateTime _touchAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// Yüze dokunulunca gözler o noktaya baksın.
+  void _rememberTouch(Offset local, Size size) {
+    if (size.width <= 0 || size.height <= 0) return;
+    _touchGaze = Offset((local.dx / size.width) * 2 - 1, (local.dy / size.height) * 2 - 1);
+    _touchAt = DateTime.now();
+  }
+
+  Offset? _gaze(BotProfile p, PresenceService presence) {
+    final i = p.interaction;
+    if (i.eyesFollowTouch && _touchGaze != null && DateTime.now().difference(_touchAt).inMilliseconds < 2500) {
+      return _touchGaze;
+    }
+    if (i.eyesFollowFace && p.feature('presenceCamera')) {
+      final f = presence.recentFace;
+      if (f != null) return Offset(i.mirrorFaceGaze ? f.dx : -f.dx, f.dy);
+    }
+    return null;
+  }
+
+  /// Dokunuşun ortak ilk adımları: uyandır, şarkıyı / konuşmayı durdur. Bir şey yaptıysa true.
+  Future<bool> _touchPrelude() async {
+    final robot = context.read<RobotState>();
+    final music = context.read<MusicService>();
+    final voice = context.read<VoiceService>();
+    final chat = context.read<ChatService>();
+    if (robot.isSleeping) {
+      robot.wakeFor(const Duration(minutes: 3));
+      voice.resumeListening();
+      await chat.greet();
+      return true;
+    }
+    if (music.isActive) {
+      await music.stop();
+      return true;
+    }
+    if (voice.state == VoiceState.speaking) {
+      await voice.stopSpeaking();
+      return true;
+    }
+    return false;
+  }
+
+  Future<void> _runTouch(String action) async {
+    final profiles = context.read<ProfileService>();
+    final robot = context.read<RobotState>();
+    final chat = context.read<ChatService>();
+    if (action == 'none') return;
+    if (await _touchPrelude()) return;
+    robot.markInteraction();
+    final te = emotionFromName(profiles.profile.interaction.touchEmotion, Emotion.happy);
+    if (action == 'listen') {
+      if (!profiles.feature('touchToTalk')) {
+        robot.setEmotion(te, hold: const Duration(milliseconds: 1500));
+        return;
+      }
+      robot.openSession(profiles.profile.conversation.sessionSeconds);
+      robot.setEmotion(Emotion.listening, hold: const Duration(seconds: 2));
+      await chat.startListening();
+      return;
+    }
+    robot.setEmotion(te, hold: const Duration(milliseconds: 1200));
+    await chat.runTouchAction(action);
+  }
+
+  Widget _hiddenCorner({required Alignment alignment, required int holdSeconds, required VoidCallback onHold}) {
+    return Align(
+      alignment: alignment,
+      child: RawGestureDetector(
+        behavior: HitTestBehavior.translucent,
+        gestures: {
+          LongPressGestureRecognizer: GestureRecognizerFactoryWithHandlers<LongPressGestureRecognizer>(
+            () => LongPressGestureRecognizer(duration: Duration(seconds: holdSeconds)),
+            (r) => r.onLongPress = onHold,
+          ),
+        },
+        child: const SizedBox(width: 110, height: 110),
+      ),
+    );
+  }
+
+  Widget _buildFaceMode(BuildContext context) {
     final voice = context.watch<VoiceService>();
     final chat = context.watch<ChatService>();
-    final storage = context.watch<StorageService>();
+    final robot = context.watch<RobotState>();
+    final music = context.watch<MusicService>();
+    final scheduler = context.watch<SchedulerService>();
+    final profiles = context.watch<ProfileService>();
+    final presence = context.watch<PresenceService>();
+    final ambient = context.watch<AmbientService>();
+    final p = profiles.profile;
+    final emotion = _faceEmotion(voice, robot, music);
+    final face = p.face.forTime(DateTime.now());
+    final party = p.partyDay(DateTime.now());
+    final bgImage = face.bgStyle == 'image' ? profiles.imagePath(face.bgImage) : null;
+    final sc = p.screen;
+    final inter = p.interaction;
+
+    String subtitle = '';
+    if (p.feature('subtitles')) {
+      if (robot.announcing && scheduler.speakingText.isNotEmpty) {
+        subtitle = scheduler.speakingText;
+      } else if (music.isActive && music.current != null) {
+        subtitle = '♪ ${music.current!.name} ♪';
+      } else if (voice.state == VoiceState.speaking) {
+        subtitle = chat.lastBotMessage;
+      }
+    }
+    final now = DateTime.now();
+    const months = ['Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran', 'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık'];
+    const days = ['Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma', 'Cumartesi', 'Pazar'];
+    final clock = '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+    final dateText = '${now.day} ${months[now.month - 1]} ${days[now.weekday - 1]}';
+    final subColor = colorFromHex(sc.subtitleColor, Colors.white);
+    final showNotices = p.feature('noticeBoard') && sc.notices.isNotEmpty && subtitle.isEmpty;
+    final hold = p.kiosk.adminHoldSeconds.clamp(1, 15);
+
+    return Scaffold(
+      backgroundColor: face.bgBottom,
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (bgImage != null) Image.file(File(bgImage), fit: BoxFit.cover, gaplessPlayback: true),
+          LayoutBuilder(
+            builder: (ctx, box) => GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTapDown: (d) => _rememberTouch(d.localPosition, box.biggest),
+              onTap: () => _runTouch(inter.tapAction),
+              onDoubleTap: inter.doubleTapAction == 'none' ? null : () => _runTouch(inter.doubleTapAction),
+              onLongPressStart: (d) => _rememberTouch(d.localPosition, box.biggest),
+              onLongPress: inter.longPressAction == 'none' ? null : () => _runTouch(inter.longPressAction),
+              child: RobotFace(
+                config: face,
+                emotion: emotion,
+                listening: voice.state == VoiceState.listening,
+                mouthLevel: () => voice.mouthLevel,
+                micLevel: () => voice.micLevel,
+                party: party,
+                gazeTarget: () => _gaze(p, presence),
+              ),
+            ),
+          ),
+
+          if (subtitle.isNotEmpty)
+            Positioned(
+              left: 24,
+              right: 24,
+              bottom: sc.subtitlePosition == 'top' ? null : 18,
+              top: sc.subtitlePosition == 'top' ? 70 : null,
+              child: IgnorePointer(
+                child: Center(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: sc.subtitleBgOpacity),
+                      borderRadius: BorderRadius.circular(18),
+                    ),
+                    child: Text(
+                      subtitle,
+                      textAlign: TextAlign.center,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: subColor,
+                        fontSize: p.subtitleSize.toDouble(),
+                        fontWeight: FontWeight.w600,
+                        height: 1.25,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+
+          if (showNotices)
+            Positioned(
+              left: 24,
+              right: 24,
+              bottom: 18,
+              child: IgnorePointer(
+                child: _NoticeTicker(
+                  notices: sc.notices.map(profiles.fill).toList(),
+                  seconds: sc.noticeSeconds,
+                  size: sc.noticeSize,
+                  color: face.eyeColor,
+                ),
+              ),
+            ),
+
+          if (p.feature('noiseWarning') && p.noise.showMeter && ambient.measuring)
+            Positioned(
+              left: 18,
+              top: 70,
+              bottom: 70,
+              child: IgnorePointer(child: _NoiseMeter(level: ambient.noiseLevel, color: face.eyeColor)),
+            ),
+
+          if (p.feature('clock'))
+            Positioned(
+              top: sc.clockPosition.startsWith('top') ? 14 : null,
+              bottom: sc.clockPosition.startsWith('bottom') ? 14 : null,
+              right: sc.clockPosition.endsWith('Right') ? 22 : null,
+              left: sc.clockPosition.endsWith('Left') ? 22 : (sc.clockPosition == 'topCenter' ? 0 : null),
+              width: sc.clockPosition == 'topCenter' ? MediaQuery.of(context).size.width : null,
+              child: IgnorePointer(
+                child: Column(
+                  crossAxisAlignment: sc.clockPosition.endsWith('Left')
+                      ? CrossAxisAlignment.start
+                      : sc.clockPosition == 'topCenter'
+                          ? CrossAxisAlignment.center
+                          : CrossAxisAlignment.end,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      clock,
+                      style: TextStyle(
+                        color: face.eyeColor.withValues(alpha: 0.75),
+                        fontSize: sc.clockSize,
+                        fontWeight: FontWeight.w300,
+                      ),
+                    ),
+                    if (sc.clockShowDate)
+                      Text(
+                        dateText,
+                        style: TextStyle(color: face.eyeColor.withValues(alpha: 0.6), fontSize: sc.clockSize * 0.45),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+
+          if (robot.timerActive || robot.gameBadge.isNotEmpty)
+            Positioned(
+              top: 14,
+              left: 90,
+              right: 90,
+              child: IgnorePointer(
+                child: Center(
+                  child: Wrap(
+                    spacing: 10,
+                    children: [
+                      if (robot.timerActive) _TimerBadge(robot: robot, color: face.eyeColor),
+                      if (robot.gameBadge.isNotEmpty)
+                        _Chip(icon: Icons.emoji_events, text: robot.gameBadge, color: face.eyeColor),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+
+          if (robot.banner.isNotEmpty)
+            Positioned(
+              top: (robot.timerActive || robot.gameBadge.isNotEmpty) ? 78 : 14,
+              left: 0,
+              right: 0,
+              child: IgnorePointer(
+                child: Center(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.4),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(robot.banner, style: const TextStyle(color: Colors.white70, fontSize: 15)),
+                  ),
+                ),
+              ),
+            ),
+
+          // Gizli köşeler: sol üst basılı tut = yönetim, sağ üst basılı tut = klavye
+          _hiddenCorner(alignment: Alignment.topLeft, holdSeconds: hold, onHold: _openAdmin),
+          _hiddenCorner(
+            alignment: Alignment.topRight,
+            holdSeconds: hold,
+            onHold: () => setState(() => _showTextInput = !_showTextInput),
+          ),
+
+          if (p.kiosk.showTopBar)
+            Positioned(
+              top: 6,
+              right: 6,
+              child: SafeArea(
+                child: Row(
+                  children: [
+                    IconButton(
+                      icon: Icon(voice.autoListen ? Icons.hearing : Icons.hearing_disabled,
+                          color: voice.autoListen ? Colors.greenAccent : Colors.white38),
+                      onPressed: () => voice.autoListen = !voice.autoListen,
+                    ),
+                    IconButton(
+                      icon: Icon(_showTextInput ? Icons.keyboard_hide : Icons.keyboard, color: Colors.white70),
+                      onPressed: () => setState(() => _showTextInput = !_showTextInput),
+                    ),
+                    IconButton(icon: const Icon(Icons.settings, color: Colors.white70), onPressed: _openAdmin),
+                  ],
+                ),
+              ),
+            ),
+
+          if (_showTextInput)
+            Positioned(left: 0, right: 0, bottom: 0, child: _buildTextInput()),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTextInput() {
+    final quick = context.read<ProfileService>().profile.quickPhrases;
+    return Container(
+      padding: const EdgeInsets.all(12),
+      color: Colors.black54,
+      child: SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (quick.isNotEmpty)
+              SizedBox(
+                height: 44,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  children: [
+                    for (final q in quick)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8, bottom: 8),
+                        child: ActionChip(
+                          label: Text(q, maxLines: 1),
+                          onPressed: () => context.read<ChatService>().say(q),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _textController,
+                autofocus: true,
+                style: const TextStyle(color: Colors.white),
+                decoration: InputDecoration(
+                  hintText: 'Mesajını yaz...',
+                  hintStyle: const TextStyle(color: Colors.white54),
+                  filled: true,
+                  fillColor: Colors.white12,
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(25), borderSide: BorderSide.none),
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                ),
+                onSubmitted: _sendText,
+              ),
+            ),
+            const SizedBox(width: 8),
+            CircleAvatar(
+              backgroundColor: const Color(0xFF4CAF50),
+              child: IconButton(
+                icon: const Icon(Icons.send, color: Colors.white),
+                onPressed: () => _sendText(_textController.text),
+              ),
+            ),
+            IconButton(
+              icon: const Icon(Icons.close, color: Colors.white70),
+              onPressed: () => setState(() => _showTextInput = false),
+            ),
+          ],
+        ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ================= Eski maskot modu =================
+
+  Widget _buildLegacy(BuildContext context) {
+    final voice = context.watch<VoiceService>();
+    final chat = context.watch<ChatService>();
+    context.watch<StorageService>();
     final isLandscape = MediaQuery.of(context).orientation == Orientation.landscape;
     final themeColors = _getThemeColors();
 
@@ -94,7 +514,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Text(
-                      '🤖 ${storage.botName}',
+                      '🤖 ${context.watch<ProfileService>().botName}',
                       style: const TextStyle(
                         color: Colors.white,
                         fontSize: 24,
@@ -647,6 +1067,9 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
       case VoiceState.listening:
         statusText = '🎤 Seni dinliyorum...';
         break;
+      case VoiceState.thinking:
+        statusText = '💭 Düşünüyorum...';
+        break;
       case VoiceState.speaking:
         statusText = '🔊 Konuşuyorum...';
         break;
@@ -671,5 +1094,194 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
     _textController.clear();
     final chat = context.read<ChatService>();
     chat.handleTextInput(text.trim());
+  }
+}
+
+
+/// Ekranın üstündeki küçük bilgi etiketi (oyun skoru gibi).
+class _Chip extends StatelessWidget {
+  final IconData icon;
+  final String text;
+  final Color color;
+  const _Chip({required this.icon, required this.text, required this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.4),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: color.withValues(alpha: 0.5)),
+      ),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(icon, color: color, size: 26),
+        const SizedBox(width: 8),
+        Text(text, style: TextStyle(color: color, fontSize: 24, fontWeight: FontWeight.w600)),
+      ]),
+    );
+  }
+}
+
+/// Sayaç: her saniye kendini yeniler, geri sayımı ve ilerleme halkasını gösterir.
+class _TimerBadge extends StatefulWidget {
+  final RobotState robot;
+  final Color color;
+  const _TimerBadge({required this.robot, required this.color});
+
+  @override
+  State<_TimerBadge> createState() => _TimerBadgeState();
+}
+
+class _TimerBadgeState extends State<_TimerBadge> {
+  Timer? _t;
+
+  @override
+  void initState() {
+    super.initState();
+    _t = Timer.periodic(const Duration(milliseconds: 500), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _t?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final r = widget.robot.timerRemaining ?? Duration.zero;
+    final total = widget.robot.timerTotalSeconds;
+    final progress = total <= 0 ? 0.0 : (r.inSeconds / total).clamp(0.0, 1.0);
+    final h = r.inHours;
+    final m = r.inMinutes % 60;
+    final sec = r.inSeconds % 60;
+    final txt = h > 0
+        ? '$h:${m.toString().padLeft(2, '0')}:${sec.toString().padLeft(2, '0')}'
+        : '${m.toString().padLeft(2, '0')}:${sec.toString().padLeft(2, '0')}';
+    final warn = r.inSeconds <= 10;
+    final c = warn ? Colors.orangeAccent : widget.color;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(10, 6, 18, 6),
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.4),
+        borderRadius: BorderRadius.circular(26),
+        border: Border.all(color: c.withValues(alpha: 0.6)),
+      ),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        SizedBox(
+          width: 34,
+          height: 34,
+          child: CircularProgressIndicator(value: progress, strokeWidth: 4, color: c, backgroundColor: c.withValues(alpha: 0.2)),
+        ),
+        const SizedBox(width: 10),
+        Text(txt,
+            style: TextStyle(color: c, fontSize: 30, fontWeight: FontWeight.w600, fontFeatures: const [FontFeature.tabularFigures()])),
+      ]),
+    );
+  }
+}
+
+
+/// Ekran panosu: yazıları sırayla, yumuşak geçişle gösterir.
+class _NoticeTicker extends StatefulWidget {
+  final List<String> notices;
+  final int seconds;
+  final double size;
+  final Color color;
+  const _NoticeTicker({required this.notices, required this.seconds, required this.size, required this.color});
+
+  @override
+  State<_NoticeTicker> createState() => _NoticeTickerState();
+}
+
+class _NoticeTickerState extends State<_NoticeTicker> {
+  int _i = 0;
+  Timer? _t;
+
+  @override
+  void initState() {
+    super.initState();
+    _restart();
+  }
+
+  @override
+  void didUpdateWidget(covariant _NoticeTicker old) {
+    super.didUpdateWidget(old);
+    if (old.seconds != widget.seconds) _restart();
+  }
+
+  void _restart() {
+    _t?.cancel();
+    _t = Timer.periodic(Duration(seconds: widget.seconds), (_) {
+      if (mounted) setState(() => _i++);
+    });
+  }
+
+  @override
+  void dispose() {
+    _t?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.notices.isEmpty) return const SizedBox.shrink();
+    final text = widget.notices[_i % widget.notices.length];
+    return Center(
+      child: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 600),
+        child: Container(
+          key: ValueKey(text),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+          decoration: BoxDecoration(
+            color: Colors.black.withValues(alpha: 0.35),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: widget.color.withValues(alpha: 0.5)),
+          ),
+          child: Text(
+            text,
+            textAlign: TextAlign.center,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: Colors.white, fontSize: widget.size, fontWeight: FontWeight.w500),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Gürültü göstergesi: dikey çubuk; yeşil → sarı → kırmızı.
+class _NoiseMeter extends StatelessWidget {
+  final double level;
+  final Color color;
+  const _NoiseMeter({required this.level, required this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = level < 0.55
+        ? Colors.greenAccent
+        : level < 0.75
+            ? Colors.amberAccent
+            : Colors.redAccent;
+    return Container(
+      width: 14,
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.3),
+        borderRadius: BorderRadius.circular(7),
+        border: Border.all(color: color.withValues(alpha: 0.4)),
+      ),
+      alignment: Alignment.bottomCenter,
+      child: FractionallySizedBox(
+        heightFactor: level.clamp(0.02, 1.0),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 300),
+          decoration: BoxDecoration(color: c, borderRadius: BorderRadius.circular(7)),
+        ),
+      ),
+    );
   }
 }
