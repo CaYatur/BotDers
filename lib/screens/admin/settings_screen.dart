@@ -205,7 +205,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     const SizedBox(height: 12),
                     const Text('BotDers - Sesli Ders Programı Asistanı'),
                     const SizedBox(height: 4),
-                    const Text('Versiyon: 1.0.0'),
+                    const Text('Versiyon: 1.0.1'),
                     const SizedBox(height: 4),
                     Text(
                       'Tüm veriler cihazda yerel olarak saklanır.',
