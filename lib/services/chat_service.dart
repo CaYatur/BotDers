@@ -99,7 +99,7 @@ class ChatService extends ChangeNotifier {
       return;
     }
     _chatState = ChatState.idle;
-    var text = _profiles.pick(_p.conversation.greetings);
+    var text = _profiles.pick(_p.conversation.greetings, fallback: '{selam}! Ben {ad}.');
     final special = _todaysSpecialMessages(onlyUntimed: true);
     if (special.isNotEmpty) text = '$text ${special.join(' ')}';
     final bday = _p.birthdayTime.isEmpty ? _p.birthdayMessage(DateTime.now()) : '';
@@ -238,7 +238,8 @@ class ChatService extends ChangeNotifier {
   /// Bir soru-cevap kalemini çalıştırır (cevap + eylem).
   Future<void> runQaItem(QaItem item) async {
     final emotion = emotionFromName(item.emotion, Emotion.happy);
-    String? answer = item.answers.isNotEmpty ? _profiles.pick(item.answers) : null;
+    final picked = item.answers.isNotEmpty ? _profiles.pick(item.answers) : '';
+    String? answer = picked.isEmpty ? null : picked;
 
     switch (item.action) {
       case 'joke':
@@ -382,7 +383,8 @@ class ChatService extends ChangeNotifier {
     lastMatchInfo = 'Eşleşme yok';
     stats?.logUnknown(original);
     if (_p.feature('fallbackReply') && _p.conversation.fallbacks.isNotEmpty) {
-      await say(_profiles.pick(_p.conversation.fallbacks), emotion: Emotion.confused);
+      await say(_profiles.pick(_p.conversation.fallbacks, fallback: 'Anlayamadım, tekrar söyler misin?'),
+          emotion: Emotion.confused);
     } else {
       notifyListeners();
       _voice.resumeAutoListen();

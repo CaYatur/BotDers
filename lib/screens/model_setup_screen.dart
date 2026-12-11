@@ -33,6 +33,60 @@ class _ModelSetupScreenState extends State<ModelSetupScreen> {
         }
       });
     }
+    // Kurulum bitince modeller etkinleşir ve robot kendiliğinden açılır.
+    if (success && mounted) {
+      await Future.delayed(const Duration(milliseconds: 1200));
+      if (mounted) widget.onComplete();
+    }
+  }
+
+  int _totalMb(ModelService m) {
+    var total = 0;
+    if (!m.isSttModelReady) total += m.activeSttModel.sizeMb;
+    if (!m.isTtsModelReady) total += m.activeTtsModel.sizeMb;
+    return total;
+  }
+
+  Widget _choiceCard({required String title, required Iterable<Widget> children}) {
+    return Container(
+      constraints: const BoxConstraints(maxWidth: 520),
+      padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
+      decoration: BoxDecoration(
+        color: Colors.white.withOpacity(0.08),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
+            child: Text(title,
+                style: const TextStyle(color: Colors.amber, fontSize: 15, fontWeight: FontWeight.bold)),
+          ),
+          ...children,
+        ],
+      ),
+    );
+  }
+
+  Widget _choiceTile({
+    required String label,
+    required String detail,
+    required bool recommended,
+    required bool installed,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    final extra = [if (recommended) 'önerilen', if (installed) 'kurulu'].join(', ');
+    return ListTile(
+      dense: true,
+      onTap: onTap,
+      leading: Icon(selected ? Icons.radio_button_checked : Icons.radio_button_unchecked,
+          color: selected ? Colors.amber : Colors.white54),
+      title: Text(extra.isEmpty ? label : '$label ($extra)',
+          style: TextStyle(color: Colors.white, fontWeight: selected ? FontWeight.bold : FontWeight.normal)),
+      subtitle: Text(detail, style: const TextStyle(color: Colors.white60, fontSize: 12)),
+    );
   }
 
   @override
@@ -68,7 +122,7 @@ class _ModelSetupScreenState extends State<ModelSetupScreen> {
                   const SizedBox(height: 24),
 
                   const Text(
-                    'BotDers Kurulumu',
+                    'Ses Kurulumu',
                     style: TextStyle(
                       color: Colors.white,
                       fontSize: 28,
@@ -78,22 +132,42 @@ class _ModelSetupScreenState extends State<ModelSetupScreen> {
                   const SizedBox(height: 16),
 
                   if (!_downloadStarted) ...[
-                    const Text(
-                      'Türkçe ses tanıma ve konuşma modelleri indirilecek.\n'
-                      'Bu işlem internet bağlantınıza bağlı olarak biraz zaman alabilir.\n\n'
-                      'Toplam boyut: ~250 MB',
+                    Text(
+                      'Robotun konuşabilmesi ve sizi anlayabilmesi için Türkçe ses modelleri kurulacak.\n'
+                      'En iyi modeller seçili geldi; kurulum bitince kendiliğinden etkinleşir.\n'
+                      'Toplam boyut: ~${_totalMb(modelService)} MB',
                       textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: Colors.white70,
-                        fontSize: 16,
-                        height: 1.5,
-                      ),
+                      style: const TextStyle(color: Colors.white70, fontSize: 16, height: 1.5),
                     ),
-                    const SizedBox(height: 32),
+                    const SizedBox(height: 20),
+                    _choiceCard(
+                      title: 'Ses tanıma (dinleme)',
+                      children: ModelService.availableSttModels.map((m) => _choiceTile(
+                            label: m.name,
+                            detail: m.description,
+                            recommended: m.id == ModelService.recommendedSttId,
+                            installed: modelService.isSttModelDownloaded(m),
+                            selected: modelService.activeSttId == m.id,
+                            onTap: () => modelService.setActiveStt(m.id),
+                          )),
+                    ),
+                    const SizedBox(height: 12),
+                    _choiceCard(
+                      title: 'Konuşma sesi',
+                      children: ModelService.availableTtsModels.where((m) => !m.isVirtual).map((m) => _choiceTile(
+                            label: m.name,
+                            detail: m.description,
+                            recommended: m.id == ModelService.recommendedTtsId,
+                            installed: modelService.isTtsModelDownloaded(m),
+                            selected: modelService.activeTtsId == m.id,
+                            onTap: () => modelService.setActiveTts(m.id),
+                          )),
+                    ),
+                    const SizedBox(height: 24),
                     ElevatedButton.icon(
                       onPressed: _startDownload,
                       icon: const Icon(Icons.download),
-                      label: const Text('Modelleri İndir', style: TextStyle(fontSize: 18)),
+                      label: const Text('Kur ve Başla', style: TextStyle(fontSize: 18)),
                       style: ElevatedButton.styleFrom(
                         backgroundColor: Colors.amber,
                         foregroundColor: Colors.black87,

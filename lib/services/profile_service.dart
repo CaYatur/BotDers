@@ -6,6 +6,7 @@ import 'package:archive/archive.dart';
 import 'package:flutter/foundation.dart';
 import 'package:hive/hive.dart';
 import '../models/bot_profile.dart';
+import '../models/feature_text.dart';
 import '../models/default_profile.dart';
 import '../models/schedule_entry.dart';
 import 'storage_service.dart';
@@ -115,9 +116,13 @@ class ProfileService extends ChangeNotifier {
 
   // ---------- Metin yardımcıları ----------
 
+  /// Listeden rastgele bir cümle seçer. Kapalı bir özellikten bahseden cümleler
+  /// (ör. ders programı soruları kapalıyken "adını söyle, ders programını söyleyeyim")
+  /// ayıklanır ya da o kısmı çıkarılarak kullanılır.
   String pick(List<String> options, {String fallback = ''}) {
-    if (options.isEmpty) return fallback;
-    return options[_random.nextInt(options.length)];
+    final usable = options.map((o) => FeatureText.clean(o, feature)).whereType<String>().toList();
+    if (usable.isEmpty) return fallback;
+    return usable[_random.nextInt(usable.length)];
   }
 
   static const _dayNames = ['Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma', 'Cumartesi', 'Pazar'];
