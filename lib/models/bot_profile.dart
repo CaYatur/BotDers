@@ -1003,6 +1003,8 @@ class ScreenSettings {
   String subtitlePosition; // bottom, top
   String subtitleColor; // #RRGGBB
   double subtitleBgOpacity; // 0..1
+  double subtitleLingerSeconds; // konuşma bitince altyazı bu kadar daha ekranda kalır
+  bool subtitleReadTime; // uzun cümlelerde altyazı en az okuma süresi kadar kalır
   List<String> notices; // ekran panosu yazıları ({saat} {gün} {tarih} kullanılabilir)
   int noticeSeconds; // her yazı kaç saniye kalsın
   double noticeSize;
@@ -1015,6 +1017,8 @@ class ScreenSettings {
     this.subtitlePosition = 'bottom',
     this.subtitleColor = '#FFFFFF',
     this.subtitleBgOpacity = 0.45,
+    this.subtitleLingerSeconds = 4,
+    this.subtitleReadTime = true,
     List<String>? notices,
     this.noticeSeconds = 8,
     this.noticeSize = 24,
@@ -1036,6 +1040,8 @@ class ScreenSettings {
         'subtitlePosition': subtitlePosition,
         'subtitleColor': subtitleColor,
         'subtitleBgOpacity': subtitleBgOpacity,
+        'subtitleLingerSeconds': subtitleLingerSeconds,
+        'subtitleReadTime': subtitleReadTime,
         'notices': notices,
         'noticeSeconds': noticeSeconds,
         'noticeSize': noticeSize,
@@ -1052,6 +1058,8 @@ class ScreenSettings {
       subtitlePosition: j['subtitlePosition'] == 'top' ? 'top' : 'bottom',
       subtitleColor: _s(j['subtitleColor'], d.subtitleColor),
       subtitleBgOpacity: _d(j['subtitleBgOpacity'], d.subtitleBgOpacity).clamp(0.0, 1.0),
+      subtitleLingerSeconds: _d(j['subtitleLingerSeconds'], d.subtitleLingerSeconds).clamp(0.0, 30.0),
+      subtitleReadTime: _b(j['subtitleReadTime'], d.subtitleReadTime),
       notices: _strList(j['notices']),
       noticeSeconds: _i(j['noticeSeconds'], d.noticeSeconds).clamp(3, 120),
       noticeSize: _d(j['noticeSize'], d.noticeSize).clamp(12.0, 60.0),
