@@ -210,6 +210,29 @@ class InteractionScreen extends StatelessWidget {
                 profiles.touch();
               },
             ),
+            LabeledSlider(
+              label: 'Konuşma bitince ekranda kalma',
+              value: sc.subtitleLingerSeconds,
+              min: 0,
+              max: 20,
+              divisions: 20,
+              format: (v) => '${v.round()} sn',
+              onChanged: (v) {
+                sc.subtitleLingerSeconds = v.roundToDouble();
+                profiles.touch();
+              },
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Uzun cümleleri okuma süresi kadar göster'),
+              subtitle: const Text('Altyazı, cümlenin uzunluğuna göre okunabilecek kadar ekranda kalır. '
+                  'Yeni bir cümle gelince hemen yenisi yazılır.'),
+              value: sc.subtitleReadTime,
+              onChanged: (v) {
+                sc.subtitleReadTime = v;
+                profiles.touch();
+              },
+            ),
           ],
         ]),
         SectionCard(

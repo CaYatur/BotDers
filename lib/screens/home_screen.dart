@@ -2,10 +2,10 @@ import 'dart:async';
 
 import 'dart:io';
 
-import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../models/face_config.dart';
+import '../models/subtitle_hold.dart';
 import '../services/voice_service.dart';
 import '../models/bot_profile.dart';
 import '../services/ambient_service.dart';
@@ -33,6 +33,13 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
   late Animation<double> _pulseAnimation;
   bool _showTextInput = false;
   Timer? _clockTimer;
+  final SubtitleHold _subtitleHold = SubtitleHold();
+  Timer? _subtitleTimer;
+  Timer? _cornerTimer;
+  int? _cornerPointer;
+  Offset _cornerStart = Offset.zero;
+  Alignment? _cornerHolding;
+  DateTime _cornerHoldEndedAt = DateTime.fromMillisecondsSinceEpoch(0);
 
   @override
   void initState() {
@@ -58,6 +65,8 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
   @override
   void dispose() {
     _clockTimer?.cancel();
+    _subtitleTimer?.cancel();
+    _cornerTimer?.cancel();
     _pulseController.dispose();
     _textController.dispose();
     super.dispose();
@@ -180,20 +189,92 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
     await chat.runTouchAction(action);
   }
 
+  /// Gizli köşede basılı tutma. Ham dokunuş olaylarıyla çalışır, yüzün kendi
+  /// dokunma / basılı tutma hareketleriyle yarışmaz; böylece yüzün "basılı tut"
+  /// tepkisi köşedeki tutmayı bozmaz.
   Widget _hiddenCorner({required Alignment alignment, required int holdSeconds, required VoidCallback onHold}) {
+    final holding = _cornerHolding == alignment;
     return Align(
       alignment: alignment,
-      child: RawGestureDetector(
+      child: Listener(
         behavior: HitTestBehavior.translucent,
-        gestures: {
-          LongPressGestureRecognizer: GestureRecognizerFactoryWithHandlers<LongPressGestureRecognizer>(
-            () => LongPressGestureRecognizer(duration: Duration(seconds: holdSeconds)),
-            (r) => r.onLongPress = onHold,
-          ),
+        onPointerDown: (e) {
+          if (_cornerPointer != null) return;
+          _cornerPointer = e.pointer;
+          _cornerStart = e.position;
+          _cornerTimer?.cancel();
+          setState(() => _cornerHolding = alignment);
+          _cornerTimer = Timer(Duration(seconds: holdSeconds), () {
+            if (!mounted || _cornerPointer != e.pointer) return;
+            _endCornerHold();
+            onHold();
+          });
         },
-        child: const SizedBox(width: 110, height: 110),
+        onPointerMove: (e) {
+          if (e.pointer == _cornerPointer && (e.position - _cornerStart).distance > 40) _endCornerHold();
+        },
+        onPointerUp: (e) {
+          if (e.pointer == _cornerPointer) _endCornerHold();
+        },
+        onPointerCancel: (e) {
+          if (e.pointer == _cornerPointer) _endCornerHold();
+        },
+        child: SizedBox(
+          width: 110,
+          height: 110,
+          child: holding
+              ? Center(
+                  child: TweenAnimationBuilder<double>(
+                    tween: Tween(begin: 0, end: 1),
+                    duration: Duration(seconds: holdSeconds),
+                    builder: (_, v, __) => SizedBox(
+                      width: 46,
+                      height: 46,
+                      child: CircularProgressIndicator(
+                        value: v,
+                        strokeWidth: 4,
+                        color: Colors.white70,
+                        backgroundColor: Colors.white12,
+                      ),
+                    ),
+                  ),
+                )
+              : null,
+        ),
       ),
     );
+  }
+
+  void _endCornerHold() {
+    _cornerTimer?.cancel();
+    _cornerTimer = null;
+    final wasHolding = _cornerPointer != null;
+    _cornerPointer = null;
+    if (wasHolding) _cornerHoldEndedAt = DateTime.now();
+    if (mounted && _cornerHolding != null) setState(() => _cornerHolding = null);
+  }
+
+  /// Gizli köşedeki tutma, yüzün kendi dokunma tepkilerini tetiklemesin.
+  bool get _cornerBusy =>
+      _cornerPointer != null || DateTime.now().difference(_cornerHoldEndedAt).inMilliseconds < 400;
+
+  String _heldSubtitle(String live, bool isSpeech, ScreenSettings sc) {
+    final now = DateTime.now();
+    final text = _subtitleHold.update(
+      live,
+      isSpeech: isSpeech,
+      now: now,
+      lingerSeconds: sc.subtitleLingerSeconds,
+      readTime: sc.subtitleReadTime,
+    );
+    _subtitleTimer?.cancel();
+    final r = _subtitleHold.remaining(now);
+    if (r != null) {
+      _subtitleTimer = Timer(r + const Duration(milliseconds: 50), () {
+        if (mounted) setState(() {});
+      });
+    }
+    return text;
   }
 
   Widget _buildFaceMode(BuildContext context) {
@@ -215,13 +296,17 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
 
     String subtitle = '';
     if (p.feature('subtitles')) {
+      var live = '';
+      var isSpeech = true;
       if (robot.announcing && scheduler.speakingText.isNotEmpty) {
-        subtitle = scheduler.speakingText;
+        live = scheduler.speakingText;
       } else if (music.isActive && music.current != null) {
-        subtitle = '♪ ${music.current!.name} ♪';
+        live = '♪ ${music.current!.name} ♪';
+        isSpeech = false;
       } else if (voice.state == VoiceState.speaking) {
-        subtitle = chat.lastBotMessage;
+        live = chat.lastBotMessage;
       }
+      subtitle = _heldSubtitle(live, isSpeech, sc);
     }
     final now = DateTime.now();
     const months = ['Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran', 'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık'];
@@ -242,10 +327,20 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
             builder: (ctx, box) => GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTapDown: (d) => _rememberTouch(d.localPosition, box.biggest),
-              onTap: () => _runTouch(inter.tapAction),
-              onDoubleTap: inter.doubleTapAction == 'none' ? null : () => _runTouch(inter.doubleTapAction),
+              onTap: () {
+                if (!_cornerBusy) _runTouch(inter.tapAction);
+              },
+              onDoubleTap: inter.doubleTapAction == 'none'
+                  ? null
+                  : () {
+                      if (!_cornerBusy) _runTouch(inter.doubleTapAction);
+                    },
               onLongPressStart: (d) => _rememberTouch(d.localPosition, box.biggest),
-              onLongPress: inter.longPressAction == 'none' ? null : () => _runTouch(inter.longPressAction),
+              onLongPress: inter.longPressAction == 'none'
+                  ? null
+                  : () {
+                      if (!_cornerBusy) _runTouch(inter.longPressAction);
+                    },
               child: RobotFace(
                 config: face,
                 emotion: emotion,

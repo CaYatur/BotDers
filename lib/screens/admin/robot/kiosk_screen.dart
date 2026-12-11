@@ -80,8 +80,8 @@ class _KioskScreenState extends State<KioskScreen> {
             onChanged: (v) => profiles.update((_) => k.adminHoldSeconds = v.round()),
           ),
           const Text(
-            'Yönetim paneline girmek için yüzün sol üst köşesine bu süre kadar basılı tutun. '
-            'Sağ üst köşe klavyeyi açar.',
+            'Yönetim paneline girmek için yüzün sol üst köşesine bu süre kadar basılı tutun; '
+            'tutarken köşede dolan bir halka görünür. Sağ üst köşe klavyeyi açar.',
             style: TextStyle(color: Colors.black54, fontSize: 13),
           ),
         ]),
