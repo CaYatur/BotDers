@@ -79,4 +79,39 @@ class RobotState extends ChangeNotifier {
     _banner = text;
     notifyListeners();
   }
+
+  // ---------- Sayaç (etkinlik zamanlayıcısı) ----------
+  DateTime? _timerEnd;
+  int _timerTotalSeconds = 0;
+  DateTime? get timerEnd => _timerEnd;
+  int get timerTotalSeconds => _timerTotalSeconds;
+  bool get timerActive => _timerEnd != null;
+
+  /// Kalan süre; sayaç yoksa null.
+  Duration? get timerRemaining {
+    if (_timerEnd == null) return null;
+    final r = _timerEnd!.difference(DateTime.now());
+    return r.isNegative ? Duration.zero : r;
+  }
+
+  void startTimer(Duration d) {
+    _timerEnd = DateTime.now().add(d);
+    _timerTotalSeconds = d.inSeconds;
+    notifyListeners();
+  }
+
+  void cancelTimer() {
+    if (_timerEnd == null) return;
+    _timerEnd = null;
+    notifyListeners();
+  }
+
+  // ---------- Oyun skoru (ekranda göstermek için) ----------
+  String _gameBadge = '';
+  String get gameBadge => _gameBadge;
+  set gameBadge(String v) {
+    if (_gameBadge == v) return;
+    _gameBadge = v;
+    notifyListeners();
+  }
 }

@@ -13,6 +13,10 @@ import 'services/robot_state.dart';
 import 'services/scheduler_service.dart';
 import 'services/kiosk_service.dart';
 import 'services/remote_panel_service.dart';
+import 'services/stats_service.dart';
+import 'services/ambient_service.dart';
+import 'services/presence_service.dart';
+import 'services/schedule_link.dart';
 import 'screens/home_screen.dart';
 import 'screens/model_setup_screen.dart';
 
@@ -56,13 +60,35 @@ void main() async {
       storageService, scheduleService, voiceService, profileService, musicService, robotState);
   chatService.init();
 
+  final statsService = StatsService(storageService, profileService);
+  await statsService.init();
+  chatService.stats = statsService;
+
   final schedulerService = SchedulerService(profileService, voiceService, musicService, robotState);
   schedulerService.speakHook = (text, emotion) => chatService.say(text, emotion: emotion);
   schedulerService.onWake = () => chatService.greet();
+  schedulerService.onTimerEnd = () => chatService.timerFinished();
+  schedulerService.factProvider = chatService.pickFact;
+  schedulerService.generatedAnnouncements = () => profileService.profile.feature('scheduleAnnouncements')
+      ? buildScheduleAnnouncements(profileService.profile, storageService.allSchedules)
+      : const [];
   schedulerService.start();
+
+  // Gelen-gideni selamlama (kamera / sensör)
+  final presenceService = PresenceService(profileService, robotState, voiceService, musicService);
+  presenceService.stats = statsService;
+  presenceService.greetHook = (text, emotion) => chatService.say(text, emotion: emotion);
 
   final remotePanel = RemotePanelService(storageService, profileService, chatService, musicService,
       robotState, schedulerService, voiceService);
+  remotePanel.stats = statsService;
+  remotePanel.presence = presenceService;
+
+  final ambientService = AmbientService(profileService, robotState, voiceService, musicService);
+  ambientService.stats = statsService;
+  ambientService.speakHook = (text, emotion) => chatService.say(text, emotion: emotion);
+  ambientService.start();
+  await remotePanel.loadSensorKey();
 
   // Profil değişince ses ayarlarını, kiosk ayarlarını ve uzaktan paneli güncelle
   profileService.addListener(() {
@@ -70,6 +96,7 @@ void main() async {
     musicService.applyVolume();
     kioskService.apply(profileService.profile.kiosk);
     remotePanel.sync();
+    presenceService.sync();
   });
   storageService.addListener(remotePanel.sync);
   await remotePanel.sync();
@@ -82,7 +109,9 @@ void main() async {
     lastSleeping = sleeping;
     final dim = profileService.profile.kiosk.dimWhenSleeping;
     kioskService.setBrightness(sleeping && dim ? 0.03 : -1);
+    presenceService.sync(); // uykuda kamera kapanır
   });
+  await presenceService.sync();
 
   if (profileService.profile.kiosk.lockOnStart) {
     kioskService.lockToApp();
@@ -102,6 +131,9 @@ void main() async {
         ChangeNotifierProvider<SchedulerService>.value(value: schedulerService),
         ChangeNotifierProvider<KioskService>.value(value: kioskService),
         ChangeNotifierProvider<RemotePanelService>.value(value: remotePanel),
+        ChangeNotifierProvider<StatsService>.value(value: statsService),
+        ChangeNotifierProvider<PresenceService>.value(value: presenceService),
+        ChangeNotifierProvider<AmbientService>.value(value: ambientService),
       ],
       child: BotDersApp(modelsReady: modelService.areModelsReady),
     ),

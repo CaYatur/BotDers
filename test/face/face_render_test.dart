@@ -37,4 +37,49 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   });
+
+  final variants = <String, FaceConfig Function(FaceConfig)>{
+    for (final p in FaceConfig.particleLabels.keys) 'süs $p': (c) => c..particles = p,
+    for (final a in FaceConfig.accessoryLabels.keys) 'aksesuar $a': (c) => c..accessory = a,
+    for (final b in FaceConfig.bgStyleLabels.keys) 'arka plan $b': (c) => c..bgStyle = b,
+    'çerçeve ve çizgi': (c) => c
+      ..frame = true
+      ..eyeOutline = true
+      ..vignette = true,
+    'ters ve küçük': (c) => c
+      ..flip = true
+      ..faceScale = 0.6
+      ..faceOffsetX = 0.3
+      ..faceOffsetY = -0.3,
+    'duygu renkleri': (c) => c
+      ..emotionColors = true
+      ..expressionStrength = 1.6,
+    'gece': (c) => (c
+          ..autoNight = true
+          ..nightStart = '00:00'
+          ..nightEnd = '23:59')
+        .forTime(DateTime(2026, 1, 1, 12)),
+  };
+  variants.forEach((name, make) {
+    for (final party in [false, true]) {
+      testWidgets('çizim $name${party ? ' (parti)' : ''}', (tester) async {
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1;
+        final cfg = make(FaceConfig());
+        await tester.pumpWidget(MaterialApp(
+          home: RobotFace(
+            config: cfg,
+            emotion: Emotion.happy,
+            party: party,
+            mouthLevel: () => 0.4,
+            gazeTarget: () => const Offset(0.8, -0.5),
+          ),
+        ));
+        for (int i = 0; i < 20; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+        expect(tester.takeException(), isNull);
+      });
+    }
+  });
 }

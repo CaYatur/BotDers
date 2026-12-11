@@ -101,6 +101,10 @@ class VoiceService extends ChangeNotifier {
   double _micLevel = 0;
   double get micLevel => _micLevel;
 
+  /// Mikrofonun son ölçülen ses seviyesi (dBFS) ve zamanı. Gürültü uyarısı için.
+  double lastDb = -160;
+  DateTime lastDbAt = DateTime.fromMillisecondsSinceEpoch(0);
+
   static const Duration _silenceTimeout = Duration(milliseconds: 1300);
   static const Duration _maxRecordDuration = Duration(seconds: 12);
   static const Duration _minSpeechDuration = Duration(milliseconds: 500);
@@ -272,6 +276,8 @@ class VoiceService extends ChangeNotifier {
         try {
           final amp = await _recorder.getAmplitude();
           final db = amp.current;
+          lastDb = db;
+          lastDbAt = DateTime.now();
           _micLevel = ((db + 50) / 40).clamp(0.0, 1.0);
 
           if (db > speechThresholdDb) {

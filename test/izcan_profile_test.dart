@@ -32,7 +32,7 @@ void main() {
   });
 
   test('her soru kendi cevabını buluyor', () {
-    for (final item in p.qa) {
+    for (final item in p.qa.where((q) => q.enabled)) {
       for (final q in item.questions) {
         final got = ask(p, q);
         expect(got?.id, item.id, reason: '"$q" → ${got?.questions.first}');

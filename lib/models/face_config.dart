@@ -108,6 +108,46 @@ class FaceConfig {
   bool breathe;
   double animSpeed;
 
+  // Arka plan ayrıntıları
+  String bgStyle; // gradient, radial, solid, image, party
+  String bgImage; // images klasöründeki dosya adı (bgStyle == image)
+  double bgImageDim; // resmin üstüne koyulan karartma 0..0.9
+  bool vignette; // kenarları hafifçe karart
+  String particles; // none, stars, bubbles, snow, hearts, confetti, sparkles
+  Color particleColor;
+  double particleAmount; // 0..1
+  double particleSpeed; // 0.2..3
+  bool frame; // ekran kenarında robot kafası çerçevesi
+  Color frameColor;
+  double frameWidth; // kısa kenara oran
+  double frameRadius; // kısa kenara oran
+  bool musicParty; // müzik çalarken renkli ışıklar
+  bool specialDayParty; // özel günde / doğum gününde şapka ve konfeti
+
+  // Gece görünümü
+  bool autoNight;
+  String nightStart;
+  String nightEnd;
+  Color nightBgTop;
+  Color nightBgBottom;
+  Color nightEyeColor;
+
+  // Yerleşim (yüzü tabletin robot gövdesindeki yerine oturtmak için)
+  double faceScale; // 0.5..1.6
+  double faceOffsetX; // -0.4..0.4 (genişliğe oran)
+  double faceOffsetY; // -0.4..0.4 (yüksekliğe oran)
+  bool flip; // tablet ters takıldıysa yüzü 180° çevir
+
+  // Ayrıntılar
+  bool eyeOutline;
+  Color eyeOutlineColor;
+  double eyeOutlineWidth; // yüksekliğe oran
+  double expressionStrength; // 0.3..1.6 ifadelerin abartısı
+  bool emotionColors; // duyguya göre göz rengi değişsin
+  Map<String, Color> emotionEyeColors;
+  String accessory; // none, antenna, bow, glasses, headphones, partyHat, crown, gradCap
+  Color accessoryColor;
+
   FaceConfig({
     this.bgTop = const Color(0xFF071440),
     this.bgBottom = const Color(0xFF0E2A78),
@@ -139,7 +179,78 @@ class FaceConfig {
     this.lookAround = true,
     this.breathe = true,
     this.animSpeed = 1.0,
-  });
+    this.bgStyle = 'gradient',
+    this.bgImage = '',
+    this.bgImageDim = 0.35,
+    this.vignette = true,
+    this.particles = 'none',
+    this.particleColor = const Color(0xFFFFFFFF),
+    this.particleAmount = 0.5,
+    this.particleSpeed = 1.0,
+    this.frame = false,
+    this.frameColor = const Color(0xFFE0E6F0),
+    this.frameWidth = 0.025,
+    this.frameRadius = 0.08,
+    this.musicParty = true,
+    this.specialDayParty = true,
+    this.autoNight = false,
+    this.nightStart = '19:00',
+    this.nightEnd = '07:00',
+    this.nightBgTop = const Color(0xFF000000),
+    this.nightBgBottom = const Color(0xFF070A18),
+    this.nightEyeColor = const Color(0xFF3C7FA0),
+    this.faceScale = 1.0,
+    this.faceOffsetX = 0,
+    this.faceOffsetY = 0,
+    this.flip = false,
+    this.eyeOutline = false,
+    this.eyeOutlineColor = const Color(0xFFFFFFFF),
+    this.eyeOutlineWidth = 0.008,
+    this.expressionStrength = 1.0,
+    this.emotionColors = false,
+    Map<String, Color>? emotionEyeColors,
+    this.accessory = 'none',
+    this.accessoryColor = const Color(0xFFFF6F61),
+  }) : emotionEyeColors = emotionEyeColors ?? Map.of(defaultEmotionEyeColors);
+
+  static const Map<String, Color> defaultEmotionEyeColors = {
+    'happy': Color(0xFF7CF5C4),
+    'laughing': Color(0xFFFFE066),
+    'love': Color(0xFFFF7EB6),
+    'surprised': Color(0xFFFFB347),
+    'sad': Color(0xFF7AA7FF),
+    'thinking': Color(0xFFB59CFF),
+    'confused': Color(0xFFC3A6FF),
+    'music': Color(0xFFFF9FF3),
+  };
+
+  /// Gece saatinde mi?
+  bool isNight(DateTime t) {
+    if (!autoNight) return false;
+    int m(String hhmm) {
+      final p = hhmm.split(':');
+      return (int.tryParse(p.isNotEmpty ? p[0] : '') ?? 0) * 60 + (int.tryParse(p.length > 1 ? p[1] : '') ?? 0);
+    }
+
+    final s = m(nightStart), e = m(nightEnd), n = t.hour * 60 + t.minute;
+    if (s == e) return false;
+    return s < e ? (n >= s && n < e) : (n >= s || n < e);
+  }
+
+  /// O an ekranda kullanılacak görünüm (gece saatinde gece renkleri).
+  FaceConfig forTime(DateTime t) {
+    if (!isNight(t)) return this;
+    final c = copy();
+    c.bgTop = nightBgTop;
+    c.bgBottom = nightBgBottom;
+    c.eyeColor = nightEyeColor;
+    c.mouthColor = nightEyeColor;
+    c.browColor = nightEyeColor;
+    c.glowStrength = glowStrength * 0.5;
+    c.particles = particles == 'none' ? 'none' : 'stars';
+    if (c.bgStyle == 'party') c.bgStyle = 'gradient';
+    return c;
+  }
 
   FaceConfig copy() => FaceConfig.fromJson(toJson());
 
@@ -174,6 +285,38 @@ class FaceConfig {
         'lookAround': lookAround,
         'breathe': breathe,
         'animSpeed': animSpeed,
+        'bgStyle': bgStyle,
+        'bgImage': bgImage,
+        'bgImageDim': bgImageDim,
+        'vignette': vignette,
+        'particles': particles,
+        'particleColor': colorToHex(particleColor),
+        'particleAmount': particleAmount,
+        'particleSpeed': particleSpeed,
+        'frame': frame,
+        'frameColor': colorToHex(frameColor),
+        'frameWidth': frameWidth,
+        'frameRadius': frameRadius,
+        'musicParty': musicParty,
+        'specialDayParty': specialDayParty,
+        'autoNight': autoNight,
+        'nightStart': nightStart,
+        'nightEnd': nightEnd,
+        'nightBgTop': colorToHex(nightBgTop),
+        'nightBgBottom': colorToHex(nightBgBottom),
+        'nightEyeColor': colorToHex(nightEyeColor),
+        'faceScale': faceScale,
+        'faceOffsetX': faceOffsetX,
+        'faceOffsetY': faceOffsetY,
+        'flip': flip,
+        'eyeOutline': eyeOutline,
+        'eyeOutlineColor': colorToHex(eyeOutlineColor),
+        'eyeOutlineWidth': eyeOutlineWidth,
+        'expressionStrength': expressionStrength,
+        'emotionColors': emotionColors,
+        'emotionEyeColors': emotionEyeColors.map((k, v) => MapEntry(k, colorToHex(v))),
+        'accessory': accessory,
+        'accessoryColor': colorToHex(accessoryColor),
       };
 
   factory FaceConfig.fromJson(Map<String, dynamic>? j) {
@@ -210,8 +353,77 @@ class FaceConfig {
       lookAround: _b(j['lookAround'], d.lookAround),
       breathe: _b(j['breathe'], d.breathe),
       animSpeed: _d(j['animSpeed'], d.animSpeed).clamp(0.3, 3.0),
+      bgStyle: _oneOf(j['bgStyle'], bgStyleLabels.keys, d.bgStyle),
+      bgImage: _s(j['bgImage'], d.bgImage),
+      bgImageDim: _d(j['bgImageDim'], d.bgImageDim).clamp(0.0, 0.9),
+      vignette: _b(j['vignette'], d.vignette),
+      particles: _oneOf(j['particles'], particleLabels.keys, d.particles),
+      particleColor: colorFromHex(j['particleColor'], d.particleColor),
+      particleAmount: _d(j['particleAmount'], d.particleAmount).clamp(0.0, 1.0),
+      particleSpeed: _d(j['particleSpeed'], d.particleSpeed).clamp(0.2, 3.0),
+      frame: _b(j['frame'], d.frame),
+      frameColor: colorFromHex(j['frameColor'], d.frameColor),
+      frameWidth: _d(j['frameWidth'], d.frameWidth).clamp(0.005, 0.1),
+      frameRadius: _d(j['frameRadius'], d.frameRadius).clamp(0.0, 0.3),
+      musicParty: _b(j['musicParty'], d.musicParty),
+      specialDayParty: _b(j['specialDayParty'], d.specialDayParty),
+      autoNight: _b(j['autoNight'], d.autoNight),
+      nightStart: _s(j['nightStart'], d.nightStart),
+      nightEnd: _s(j['nightEnd'], d.nightEnd),
+      nightBgTop: colorFromHex(j['nightBgTop'], d.nightBgTop),
+      nightBgBottom: colorFromHex(j['nightBgBottom'], d.nightBgBottom),
+      nightEyeColor: colorFromHex(j['nightEyeColor'], d.nightEyeColor),
+      faceScale: _d(j['faceScale'], d.faceScale).clamp(0.5, 1.6),
+      faceOffsetX: _d(j['faceOffsetX'], d.faceOffsetX).clamp(-0.4, 0.4),
+      faceOffsetY: _d(j['faceOffsetY'], d.faceOffsetY).clamp(-0.4, 0.4),
+      flip: _b(j['flip'], d.flip),
+      eyeOutline: _b(j['eyeOutline'], d.eyeOutline),
+      eyeOutlineColor: colorFromHex(j['eyeOutlineColor'], d.eyeOutlineColor),
+      eyeOutlineWidth: _d(j['eyeOutlineWidth'], d.eyeOutlineWidth).clamp(0.002, 0.03),
+      expressionStrength: _d(j['expressionStrength'], d.expressionStrength).clamp(0.3, 1.6),
+      emotionColors: _b(j['emotionColors'], d.emotionColors),
+      emotionEyeColors: {
+        ...defaultEmotionEyeColors,
+        if (j['emotionEyeColors'] is Map)
+          for (final e in (j['emotionEyeColors'] as Map).entries)
+            if (e.key is String) e.key as String: colorFromHex(e.value, defaultEmotionEyeColors[e.key] ?? d.eyeColor),
+      },
+      accessory: _oneOf(j['accessory'], accessoryLabels.keys, d.accessory),
+      accessoryColor: colorFromHex(j['accessoryColor'], d.accessoryColor),
     );
   }
+
+  static String _oneOf(dynamic v, Iterable<String> allowed, String def) =>
+      v is String && allowed.contains(v) ? v : def;
+
+  static const Map<String, String> bgStyleLabels = {
+    'gradient': 'Yukarıdan aşağı geçişli',
+    'radial': 'Ortadan parlayan',
+    'solid': 'Düz renk',
+    'image': 'Resim',
+    'party': 'Renkli ışıklar (sürekli)',
+  };
+
+  static const Map<String, String> particleLabels = {
+    'none': 'Yok',
+    'stars': 'Yıldızlar',
+    'bubbles': 'Baloncuklar',
+    'snow': 'Kar',
+    'hearts': 'Kalpler',
+    'confetti': 'Konfeti',
+    'sparkles': 'Işıltılar',
+  };
+
+  static const Map<String, String> accessoryLabels = {
+    'none': 'Yok',
+    'antenna': 'Anten',
+    'bow': 'Fiyonk',
+    'glasses': 'Gözlük',
+    'headphones': 'Kulaklık',
+    'partyHat': 'Parti şapkası',
+    'crown': 'Taç',
+    'gradCap': 'Mezuniyet kepi',
+  };
 
   static const Map<String, String> eyeShapeLabels = {
     'pill': 'Hap (yuvarlak uçlu)',
@@ -295,6 +507,50 @@ class FaceConfig {
           cheekColor: const Color(0x88FF5C9A),
           glow: false,
         ),
+        'Uzay Kaşifi': FaceConfig(
+          bgStyle: 'radial',
+          bgTop: const Color(0xFF1B1446),
+          bgBottom: const Color(0xFF05030F),
+          eyeColor: const Color(0xFF9EF0FF),
+          mouthColor: const Color(0xFF9EF0FF),
+          particles: 'stars',
+          particleColor: const Color(0xFFFFFFFF),
+          particleAmount: 0.7,
+          accessory: 'antenna',
+          accessoryColor: const Color(0xFF9EF0FF),
+        ),
+        'Kış Masalı': FaceConfig(
+          bgTop: const Color(0xFF2A4C7D),
+          bgBottom: const Color(0xFF9CC3E6),
+          eyeShape: 'oval',
+          eyeColor: const Color(0xFFFFFFFF),
+          mouthColor: const Color(0xFFFFFFFF),
+          particles: 'snow',
+          particleAmount: 0.6,
+          particleSpeed: 0.7,
+          cheekColor: const Color(0x88FF8FB1),
+        ),
+        'Okul Dostu': FaceConfig(
+          bgTop: const Color(0xFF0B3D2E),
+          bgBottom: const Color(0xFF14694F),
+          eyeShape: 'rounded',
+          eyeColor: const Color(0xFFFFF7D6),
+          mouthColor: const Color(0xFFFFF7D6),
+          brows: true,
+          browColor: const Color(0xFFFFF7D6),
+          accessory: 'gradCap',
+          accessoryColor: const Color(0xFF101010),
+          emotionColors: true,
+        ),
+        'Kaporta Çerçeveli': FaceConfig(
+          frame: true,
+          frameColor: const Color(0xFFDCE3EE),
+          frameWidth: 0.03,
+          frameRadius: 0.12,
+          eyeOutline: true,
+          eyeOutlineColor: const Color(0xFFFFFFFF),
+          emotionColors: true,
+        ),
       };
 }
 
@@ -321,6 +577,19 @@ class FacePose {
     this.gazeX = 0,
     this.gazeY = 0,
   });
+
+  /// Abartılı ifadede değerleri anlamlı sınırlarda tutar.
+  FacePose clamped() => FacePose(
+        openness: openness.clamp(0.0, 1.0),
+        smileEyes: smileEyes.clamp(0.0, 1.0),
+        scale: scale.clamp(0.6, 1.5),
+        tilt: tilt.clamp(-1.0, 1.0),
+        mouthCurve: mouthCurve.clamp(-1.0, 1.0),
+        mouthOpen: mouthOpen.clamp(0.0, 1.0),
+        browRaise: browRaise.clamp(-1.0, 1.0),
+        gazeX: gazeX.clamp(-1.0, 1.0),
+        gazeY: gazeY.clamp(-1.0, 1.0),
+      );
 
   static FacePose lerp(FacePose a, FacePose b, double t) {
     double l(double x, double y) => x + (y - x) * t;

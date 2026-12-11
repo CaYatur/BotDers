@@ -75,6 +75,71 @@ class _ConversationScreenState extends State<ConversationScreen> {
           ],
         ),
         SectionCard(
+          title: 'Hazır cümleler',
+          subtitle: 'Öğretmenin tek dokunuşla söyletebileceği cümleler. Uzaktan panelde ve sağ üst köşedeki yazı kutusunda düğme olarak çıkar.',
+          icon: Icons.campaign,
+          children: [
+            LinesField(label: 'Hazır cümleler', lines: p.quickPhrases, onChanged: (l) {
+              p.quickPhrases = l;
+              profiles.touch();
+            }),
+          ],
+        ),
+        SectionCard(
+          title: 'Günün bilgisi',
+          subtitle: '"Bana bir bilgi söyle" denince ve boşta konuşurken ara ara söyler. Her satır bir bilgi.',
+          icon: Icons.lightbulb_outline,
+          children: [
+            LinesField(label: 'Bilgiler', lines: c.facts, minLines: 5, onChanged: (l) {
+              c.facts = l;
+              profiles.touch();
+            }),
+            const SizedBox(height: 8),
+            LinesField(label: 'Giriş cümleleri (ör. "Biliyor musun?")', lines: c.factIntros, minLines: 2, onChanged: (l) {
+              c.factIntros = l;
+              profiles.touch();
+            }),
+          ],
+        ),
+        SectionCard(
+          title: 'Dokunma tepkileri',
+          subtitle: 'Yüzün ortasına basılı tutulunca bunlardan birini söyler.',
+          icon: Icons.touch_app,
+          children: [
+            LinesField(label: 'Tepki cümleleri', lines: c.touchReactions, minLines: 2, onChanged: (l) {
+              c.touchReactions = l;
+              profiles.touch();
+            }),
+          ],
+        ),
+        SectionCard(
+          title: 'Sayaç',
+          subtitle: '"5 dakika sayaç kur" denince. {sure} yazan yere süre gelir.',
+          icon: Icons.timer,
+          children: [
+            LinesField(label: 'Sayaç kurulunca', lines: c.timerStartReplies, minLines: 2, onChanged: (l) {
+              c.timerStartReplies = l;
+              profiles.touch();
+            }),
+            const SizedBox(height: 8),
+            LinesField(label: 'Süre bitince', lines: c.timerEndPhrases, minLines: 2, onChanged: (l) {
+              c.timerEndPhrases = l;
+              profiles.touch();
+            }),
+          ],
+        ),
+        SectionCard(
+          title: 'Kaydedilmeyecek cümleler',
+          subtitle: '"Anlaşılmayan sorular" listesine düşmesini istemediğiniz cümleler (ör. gürültüden çıkan kelimeler).',
+          icon: Icons.filter_alt_off,
+          children: [
+            LinesField(label: 'Yok sayılacaklar', lines: c.unknownLogIgnore, minLines: 2, onChanged: (l) {
+              c.unknownLogIgnore = l;
+              profiles.touch();
+            }),
+          ],
+        ),
+        SectionCard(
           title: 'Kendi kendine konuşma',
           subtitle: '"Boşta kendiliğinden konuşma" özelliği açıksa, kimse konuşmazken bu aralıkla söyler.',
           icon: Icons.chat_bubble_outline,

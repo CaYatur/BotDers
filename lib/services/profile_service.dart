@@ -33,6 +33,33 @@ class ProfileService extends ChangeNotifier {
   bool feature(String key) => _profile.feature(key);
 
   String get songsDir => '${_storage.dataPath}${Platform.pathSeparator}songs';
+  String get imagesDir => '${_storage.dataPath}${Platform.pathSeparator}images';
+
+  /// Arka plan resminin tam yolu; dosya yoksa null.
+  String? imagePath(String file) {
+    if (file.isEmpty || file.contains('/') || file.contains('\\') || file.startsWith('.')) return null;
+    final p = '$imagesDir${Platform.pathSeparator}$file';
+    return File(p).existsSync() ? p : null;
+  }
+
+  /// Arka plan resmini kaydeder ve yüz ayarına bağlar.
+  Future<void> setBackgroundImage(Uint8List bytes, String originalName) async {
+    await Directory(imagesDir).create(recursive: true);
+    final ext = originalName.contains('.') ? originalName.split('.').last.toLowerCase() : 'png';
+    final safeExt = RegExp(r'^[a-z0-9]{2,5}$').hasMatch(ext) ? ext : 'png';
+    final name = 'arkaplan_${DateTime.now().millisecondsSinceEpoch}.$safeExt';
+    await File('$imagesDir${Platform.pathSeparator}$name').writeAsBytes(bytes, flush: true);
+    final old = _profile.face.bgImage;
+    _profile.face.bgImage = name;
+    _profile.face.bgStyle = 'image';
+    await save();
+    notifyListeners();
+    if (old.isNotEmpty && old != name) {
+      try {
+        await File('$imagesDir${Platform.pathSeparator}$old').delete();
+      } catch (_) {}
+    }
+  }
 
   Future<void> init() async {
     _box = await _storage.openRawBox(_boxName);
@@ -48,6 +75,7 @@ class ProfileService extends ChangeNotifier {
     // İlk açılış: eski sürümdeki bot adını koru.
     _profile = loaded ?? buildDefaultProfile(botName: _storage.botName);
     await Directory(songsDir).create(recursive: true);
+    await Directory(imagesDir).create(recursive: true);
     if (loaded == null) await save();
   }
 
@@ -191,6 +219,10 @@ class ProfileService extends ChangeNotifier {
         archive.addFile(ArchiveFile.bytes('songs/${s.file}', File(p).readAsBytesSync()));
       }
     }
+    final img = imagePath(_profile.face.bgImage);
+    if (img != null) {
+      archive.addFile(ArchiveFile.bytes('images/${_profile.face.bgImage}', File(img).readAsBytesSync()));
+    }
     return ZipEncoder().encodeBytes(archive);
   }
 
@@ -207,6 +239,7 @@ class ProfileService extends ChangeNotifier {
     try {
       Map<String, dynamic>? data;
       final songFiles = <String, Uint8List>{};
+      final imageFiles = <String, Uint8List>{};
       final isZip = bytes.length > 4 && bytes[0] == 0x50 && bytes[1] == 0x4B;
       if (isZip) {
         final archive = ZipDecoder().decodeBytes(bytes);
@@ -217,6 +250,8 @@ class ProfileService extends ChangeNotifier {
             data = jsonDecode(utf8.decode(f.content)) as Map<String, dynamic>;
           } else if (name.startsWith('songs/')) {
             songFiles[name.substring(6)] = f.content;
+          } else if (name.startsWith('images/')) {
+            imageFiles[name.substring(7)] = f.content;
           }
         }
         if (data == null) return ImportResult(false, 'Zip içinde profil (.json) dosyası bulunamadı.');
@@ -225,14 +260,16 @@ class ProfileService extends ChangeNotifier {
         if (text.startsWith('﻿')) text = text.substring(1);
         data = jsonDecode(text) as Map<String, dynamic>;
       }
-      return await importMap(data, songFiles: songFiles, keepSchool: keepSchool);
+      return await importMap(data, songFiles: songFiles, imageFiles: imageFiles, keepSchool: keepSchool);
     } catch (e) {
       return ImportResult(false, 'Dosya okunamadı: $e');
     }
   }
 
   Future<ImportResult> importMap(Map<String, dynamic> data,
-      {Map<String, Uint8List> songFiles = const {}, bool keepSchool = false}) async {
+      {Map<String, Uint8List> songFiles = const {},
+      Map<String, Uint8List> imageFiles = const {},
+      bool keepSchool = false}) async {
     if (data['format'] != null && data['format'] != BotProfile.formatName) {
       return ImportResult(false, 'Bu dosya bir bot profili değil.');
     }
@@ -256,6 +293,21 @@ class ProfileService extends ChangeNotifier {
           s.file = '';
           missing.add(s.name);
         }
+      }
+    }
+
+    // Arka plan resmi
+    final bg = incoming.face.bgImage;
+    if (bg.isNotEmpty) {
+      final bytes = imageFiles[bg];
+      final safe = bg.replaceAll(RegExp(r'[^A-Za-z0-9_.-]'), '_');
+      if (bytes != null && !safe.startsWith('.')) {
+        await Directory(imagesDir).create(recursive: true);
+        await File('$imagesDir${Platform.pathSeparator}$safe').writeAsBytes(bytes, flush: true);
+        incoming.face.bgImage = safe;
+      } else if (imagePath(bg) == null) {
+        incoming.face.bgImage = '';
+        if (incoming.face.bgStyle == 'image') incoming.face.bgStyle = 'gradient';
       }
     }
 

@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -18,6 +21,8 @@ class _FaceEditorScreenState extends State<FaceEditorScreen> {
   late FaceConfig _f;
   Emotion _preview = Emotion.neutral;
   bool _talking = false;
+  bool _party = false;
+  bool _nightPreview = false;
   bool _dirty = false;
 
   @override
@@ -50,18 +55,30 @@ class _FaceEditorScreenState extends State<FaceEditorScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final mode = context.watch<ProfileService>().profile.displayMode;
+    final profiles = context.watch<ProfileService>();
+    final mode = profiles.profile.displayMode;
+    final img = _f.bgStyle == 'image' ? profiles.imagePath(_f.bgImage) : null;
     final preview = AspectRatio(
       aspectRatio: 16 / 10,
       child: ClipRRect(
         borderRadius: BorderRadius.circular(16),
-        child: RobotFace(
-          config: _f,
-          emotion: _preview,
-          listening: _preview == Emotion.listening,
-          mouthLevel: _talkLevel,
-          micLevel: () => 0.5,
-        ),
+        child: Stack(fit: StackFit.expand, children: [
+          if (img != null) Image.file(File(img), fit: BoxFit.cover, gaplessPlayback: true),
+          if (img == null && _f.bgStyle == 'image') Container(color: _f.bgBottom),
+          RobotFace(
+            config: _nightPreview
+                ? (_f.copy()
+                      ..nightStart = '00:00'
+                      ..nightEnd = '23:59')
+                    .forTime(DateTime.now())
+                : _f,
+            emotion: _preview,
+            listening: _preview == Emotion.listening,
+            mouthLevel: _talkLevel,
+            micLevel: () => 0.5,
+            party: _party,
+          ),
+        ]),
       ),
     );
 
@@ -132,7 +149,24 @@ class _FaceEditorScreenState extends State<FaceEditorScreen> {
         selected: _talking,
         onSelected: (v) => setState(() => _talking = v),
       ),
+      FilterChip(
+        avatar: const Icon(Icons.celebration, size: 18),
+        label: const Text('Özel gün'),
+        selected: _party,
+        onSelected: (v) => setState(() => _party = v),
+      ),
     ]);
+  }
+
+  Future<void> _pickImage() async {
+    final picked = await pickFileBytes(type: FileType.image);
+    if (picked == null || !mounted) return;
+    final profiles = context.read<ProfileService>();
+    await profiles.setBackgroundImage(picked.bytes, picked.name);
+    _set(() {
+      _f.bgImage = profiles.profile.face.bgImage;
+      _f.bgStyle = 'image';
+    });
   }
 
   List<Widget> _controls(String mode) {
@@ -160,15 +194,177 @@ class _FaceEditorScreenState extends State<FaceEditorScreen> {
         ],
       ),
       SectionCard(title: 'Arka plan', icon: Icons.gradient, children: [
-        ColorRow(label: 'Üst renk', color: f.bgTop, onChanged: (c) => _set(() => f.bgTop = c)),
-        ColorRow(label: 'Alt renk', color: f.bgBottom, onChanged: (c) => _set(() => f.bgBottom = c)),
+        DropdownButtonFormField<String>(
+          value: f.bgStyle,
+          decoration: const InputDecoration(labelText: 'Arka plan türü'),
+          items: [
+            for (final e in FaceConfig.bgStyleLabels.entries) DropdownMenuItem(value: e.key, child: Text(e.value)),
+          ],
+          onChanged: (v) => _set(() => f.bgStyle = v ?? f.bgStyle),
+        ),
+        if (f.bgStyle != 'solid')
+          ColorRow(label: f.bgStyle == 'radial' ? 'Orta renk' : 'Üst renk', color: f.bgTop, onChanged: (c) => _set(() => f.bgTop = c)),
+        ColorRow(
+            label: f.bgStyle == 'solid' ? 'Renk' : (f.bgStyle == 'radial' ? 'Kenar renk' : 'Alt renk'),
+            color: f.bgBottom,
+            onChanged: (c) => _set(() => f.bgBottom = c)),
+        if (f.bgStyle == 'image') ...[
+          Row(children: [
+            Expanded(child: Text(f.bgImage.isEmpty ? 'Resim seçilmedi' : 'Resim yüklü', style: const TextStyle(color: Colors.black54))),
+            OutlinedButton.icon(onPressed: _pickImage, icon: const Icon(Icons.image), label: const Text('Resim seç')),
+          ]),
+          LabeledSlider(
+            label: 'Karartma',
+            value: f.bgImageDim,
+            min: 0,
+            max: 0.9,
+            format: (v) => '%${(v * 100).round()}',
+            onChanged: (v) => _set(() => f.bgImageDim = v),
+          ),
+          const Text('Resim profil yedeğine (.zip) eklenir. Yüzün okunması için biraz karartma iyi olur.',
+              style: TextStyle(fontSize: 12, color: Colors.black54)),
+        ],
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Kenarları hafif karart'),
+          value: f.vignette,
+          onChanged: (v) => _set(() => f.vignette = v),
+        ),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           title: const Text('Ekran çizgileri (LED ekran etkisi)'),
           value: f.scanlines,
           onChanged: (v) => _set(() => f.scanlines = v),
         ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Müzik çalarken renkli ışıklar'),
+          value: f.musicParty,
+          onChanged: (v) => _set(() => f.musicParty = v),
+        ),
       ]),
+      SectionCard(title: 'Hareketli süsler', icon: Icons.auto_awesome, children: [
+        DropdownButtonFormField<String>(
+          value: f.particles,
+          decoration: const InputDecoration(labelText: 'Arka planda'),
+          items: [
+            for (final e in FaceConfig.particleLabels.entries) DropdownMenuItem(value: e.key, child: Text(e.value)),
+          ],
+          onChanged: (v) => _set(() => f.particles = v ?? f.particles),
+        ),
+        if (f.particles != 'none') ...[
+          if (f.particles != 'confetti')
+            ColorRow(label: 'Süs rengi', color: f.particleColor, allowAlpha: true, onChanged: (c) => _set(() => f.particleColor = c)),
+          LabeledSlider(
+              label: 'Miktar', value: f.particleAmount, min: 0.05, max: 1, format: (v) => '%${(v * 100).round()}', onChanged: (v) => _set(() => f.particleAmount = v)),
+          LabeledSlider(
+              label: 'Hız', value: f.particleSpeed, min: 0.2, max: 3, format: (v) => '${v.toStringAsFixed(1)}x', onChanged: (v) => _set(() => f.particleSpeed = v)),
+        ],
+        const Divider(),
+        DropdownButtonFormField<String>(
+          value: f.accessory,
+          decoration: const InputDecoration(labelText: 'Aksesuar'),
+          items: [
+            for (final e in FaceConfig.accessoryLabels.entries) DropdownMenuItem(value: e.key, child: Text(e.value)),
+          ],
+          onChanged: (v) => _set(() => f.accessory = v ?? f.accessory),
+        ),
+        if (f.accessory != 'none')
+          ColorRow(label: 'Aksesuar rengi', color: f.accessoryColor, onChanged: (c) => _set(() => f.accessoryColor = c)),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Özel günlerde ve doğum günlerinde parti şapkası ve konfeti'),
+          value: f.specialDayParty,
+          onChanged: (v) => _set(() => f.specialDayParty = v),
+        ),
+      ]),
+      SectionCard(
+        title: 'Yerleşim ve çerçeve',
+        subtitle: 'Yüzü robot gövdesindeki ekran boşluğuna oturtmak için.',
+        icon: Icons.open_with,
+        children: [
+          LabeledSlider(
+              label: 'Yüz boyu', value: f.faceScale, min: 0.5, max: 1.6, format: (v) => '%${(v * 100).round()}', onChanged: (v) => _set(() => f.faceScale = v)),
+          LabeledSlider(
+              label: 'Sağa / sola', value: f.faceOffsetX, min: -0.4, max: 0.4, format: (v) => (v * 100).round().toString(), onChanged: (v) => _set(() => f.faceOffsetX = v)),
+          LabeledSlider(
+              label: 'Yukarı / aşağı', value: f.faceOffsetY, min: -0.4, max: 0.4, format: (v) => (v * 100).round().toString(), onChanged: (v) => _set(() => f.faceOffsetY = v)),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(
+              onPressed: () => _set(() {
+                f.faceScale = 1;
+                f.faceOffsetX = 0;
+                f.faceOffsetY = 0;
+              }),
+              child: const Text('Ortala'),
+            ),
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Yüzü ters çevir (tablet baş aşağı takıldıysa)'),
+            value: f.flip,
+            onChanged: (v) => _set(() => f.flip = v),
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Ekran kenarında çerçeve'),
+            value: f.frame,
+            onChanged: (v) => _set(() => f.frame = v),
+          ),
+          if (f.frame) ...[
+            ColorRow(label: 'Çerçeve rengi', color: f.frameColor, onChanged: (c) => _set(() => f.frameColor = c)),
+            LabeledSlider(label: 'Kalınlık', value: f.frameWidth, min: 0.005, max: 0.1, onChanged: (v) => _set(() => f.frameWidth = v)),
+            LabeledSlider(label: 'Köşe yuvarlaklığı', value: f.frameRadius, min: 0, max: 0.3, onChanged: (v) => _set(() => f.frameRadius = v)),
+          ],
+        ],
+      ),
+      SectionCard(
+        title: 'Gece görünümü',
+        subtitle: 'Belirlenen saatlerde renkler kısılır; parlak ekran göz yormaz.',
+        icon: Icons.nightlight_round,
+        children: [
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Gece görünümünü kullan'),
+            value: f.autoNight,
+            onChanged: (v) => _set(() => f.autoNight = v),
+          ),
+          if (f.autoNight) ...[
+            Row(children: [
+              const Text('Başlangıç'),
+              TextButton(
+                onPressed: () async {
+                  final t = await pickTime(context, f.nightStart);
+                  if (t != null) _set(() => f.nightStart = t);
+                },
+                child: Text(f.nightStart, style: const TextStyle(fontSize: 18)),
+              ),
+              const SizedBox(width: 16),
+              const Text('Bitiş'),
+              TextButton(
+                onPressed: () async {
+                  final t = await pickTime(context, f.nightEnd);
+                  if (t != null) _set(() => f.nightEnd = t);
+                },
+                child: Text(f.nightEnd, style: const TextStyle(fontSize: 18)),
+              ),
+            ]),
+            ColorRow(label: 'Gece üst renk', color: f.nightBgTop, onChanged: (c) => _set(() => f.nightBgTop = c)),
+            ColorRow(label: 'Gece alt renk', color: f.nightBgBottom, onChanged: (c) => _set(() => f.nightBgBottom = c)),
+            ColorRow(label: 'Gece göz rengi', color: f.nightEyeColor, onChanged: (c) => _set(() => f.nightEyeColor = c)),
+            OutlinedButton(
+              onPressed: () {
+                setState(() => _nightPreview = true);
+                Future.delayed(const Duration(seconds: 3), () {
+                  if (mounted) setState(() => _nightPreview = false);
+                });
+              },
+              child: const Text('3 saniye gece görünümünü göster'),
+            ),
+          ],
+        ],
+      ),
       SectionCard(title: 'Gözler', icon: Icons.remove_red_eye, children: [
         DropdownButtonFormField<String>(
           value: f.eyeShape,
@@ -207,6 +403,42 @@ class _FaceEditorScreenState extends State<FaceEditorScreen> {
         ),
         if (f.glow)
           LabeledSlider(label: 'Işıma gücü', value: f.glowStrength, min: 0, max: 1, onChanged: (v) => _set(() => f.glowStrength = v)),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Göz çevresinde çizgi'),
+          value: f.eyeOutline,
+          onChanged: (v) => _set(() => f.eyeOutline = v),
+        ),
+        if (f.eyeOutline) ...[
+          ColorRow(label: 'Çizgi rengi', color: f.eyeOutlineColor, onChanged: (c) => _set(() => f.eyeOutlineColor = c)),
+          LabeledSlider(label: 'Çizgi kalınlığı', value: f.eyeOutlineWidth, min: 0.002, max: 0.03, onChanged: (v) => _set(() => f.eyeOutlineWidth = v)),
+        ],
+      ]),
+      SectionCard(title: 'Duygular', icon: Icons.emoji_emotions, children: [
+        LabeledSlider(
+          label: 'İfade gücü',
+          value: f.expressionStrength,
+          min: 0.3,
+          max: 1.6,
+          format: (v) => '%${(v * 100).round()}',
+          onChanged: (v) => _set(() => f.expressionStrength = v),
+        ),
+        const Text('Düşük: sakin ve hafif ifadeler. Yüksek: abartılı, çizgi film gibi ifadeler.',
+            style: TextStyle(fontSize: 12, color: Colors.black54)),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Duyguya göre göz rengi değişsin'),
+          subtitle: const Text('Ağız ve kaş göz ile aynı renkteyse onlar da değişir.'),
+          value: f.emotionColors,
+          onChanged: (v) => _set(() => f.emotionColors = v),
+        ),
+        if (f.emotionColors)
+          for (final e in FaceConfig.defaultEmotionEyeColors.keys)
+            ColorRow(
+              label: emotionLabels[emotionFromName(e)] ?? e,
+              color: f.emotionEyeColors[e] ?? f.eyeColor,
+              onChanged: (c) => _set(() => f.emotionEyeColors[e] = c),
+            ),
       ]),
       SectionCard(title: 'Kaşlar ve yanaklar', icon: Icons.mood, children: [
         SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Kaşlar'), value: f.brows, onChanged: (v) => _set(() => f.brows = v)),

@@ -32,6 +32,44 @@ class TextMatcher {
     return buf.toString().replaceAll(RegExp(r'\s+'), ' ').trim();
   }
 
+  static const _numWords = {
+    'sifir': 0, 'bir': 1, 'iki': 2, 'uc': 3, 'dort': 4, 'bes': 5, 'alti': 6, 'yedi': 7,
+    'sekiz': 8, 'dokuz': 9, 'on': 10, 'yirmi': 20, 'otuz': 30, 'kirk': 40, 'elli': 50,
+    'altmis': 60, 'yetmis': 70, 'seksen': 80, 'doksan': 90, 'yuz': 100,
+  };
+
+  /// Cümledeki ilk sayıyı bulur: "7", "on iki", "yirmi beş dakika" → 7, 12, 25. Yoksa null.
+  static int? parseNumber(String input) {
+    final n = normalize(input);
+    final digit = RegExp(r'\d+').firstMatch(n);
+    if (digit != null) return int.tryParse(digit.group(0)!);
+    int? total;
+    var current = 0;
+    for (final t in tokens(n)) {
+      // "beşi", "onu" gibi ekli hâlleri de tanı
+      int? v = _numWords[t];
+      if (v == null) {
+        for (final w in _numWords.keys) {
+          if (w.length >= 3 && t.startsWith(w) && t.length - w.length <= 3) {
+            v = _numWords[w];
+            break;
+          }
+        }
+      }
+      if (v == null) {
+        if (total != null) break;
+        continue;
+      }
+      if (v == 100) {
+        current = (current == 0 ? 1 : current) * 100;
+      } else {
+        current += v;
+      }
+      total = current;
+    }
+    return total;
+  }
+
   static List<String> tokens(String normalized) =>
       normalized.isEmpty ? const [] : normalized.split(' ');
 

@@ -143,30 +143,35 @@ class _QaScreenState extends State<QaScreen> {
     );
   }
 
-  Future<void> _edit(BuildContext context, QaItem original, {bool isNew = false}) async {
-    final p = context.read<ProfileService>().profile;
-    final result = await Navigator.push<({QaItem item, bool delete})>(
-      context,
-      MaterialPageRoute(
-        builder: (_) => _QaEditor(
-          item: QaItem.fromJson(original.toJson()),
-          isNew: isNew,
-          categories: <String>{for (final x in p.qa) x.category}.toList()..sort(),
-        ),
+  Future<void> _edit(BuildContext context, QaItem original, {bool isNew = false}) =>
+      editQaItem(context, original, isNew: isNew);
+}
+
+/// Soru-cevap düzenleyicisini açar; kaydedilirse profile yazar. Kaydedildiyse true döner.
+Future<bool> editQaItem(BuildContext context, QaItem original, {bool isNew = false}) async {
+  final p = context.read<ProfileService>().profile;
+  final result = await Navigator.push<({QaItem item, bool delete})>(
+    context,
+    MaterialPageRoute(
+      builder: (_) => _QaEditor(
+        item: QaItem.fromJson(original.toJson()),
+        isNew: isNew,
+        categories: <String>{for (final x in p.qa) x.category}.toList()..sort(),
       ),
-    );
-    if (result == null || !context.mounted) return;
-    await context.read<ProfileService>().update((pp) {
-      final i = pp.qa.indexWhere((x) => x.id == original.id);
-      if (result.delete) {
-        if (i >= 0) pp.qa.removeAt(i);
-      } else if (i >= 0) {
-        pp.qa[i] = result.item;
-      } else {
-        pp.qa.add(result.item);
-      }
-    });
-  }
+    ),
+  );
+  if (result == null || !context.mounted) return false;
+  await context.read<ProfileService>().update((pp) {
+    final i = pp.qa.indexWhere((x) => x.id == original.id);
+    if (result.delete) {
+      if (i >= 0) pp.qa.removeAt(i);
+    } else if (i >= 0) {
+      pp.qa[i] = result.item;
+    } else {
+      pp.qa.add(result.item);
+    }
+  });
+  return !result.delete;
 }
 
 class _QaEditor extends StatefulWidget {
@@ -262,6 +267,31 @@ class _QaEditorState extends State<_QaEditor> {
               items: [for (final s in songs) DropdownMenuItem(value: s.id, child: Text(s.name))],
               onChanged: (v) => setState(() => q.actionArg = v ?? ''),
             ),
+          if (q.action == 'countdown') ...[
+            Row(children: [
+              const Expanded(child: Text('Hangi güne kadar sayılsın?')),
+              TextButton.icon(
+                icon: const Icon(Icons.event),
+                label: Text(q.actionArg.isEmpty ? 'Tarih seç' : q.actionArg),
+                onPressed: () async {
+                  final now = DateTime.now();
+                  final init = DateTime.tryParse(q.actionArg) ?? now.add(const Duration(days: 30));
+                  final d = await showDatePicker(
+                    context: context,
+                    initialDate: init.isBefore(now) ? now : init,
+                    firstDate: DateTime(now.year, now.month, now.day),
+                    lastDate: DateTime(now.year + 5),
+                  );
+                  if (d != null) {
+                    setState(() => q.actionArg =
+                        '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}');
+                  }
+                },
+              ),
+            ]),
+            const Text('Cevapta {kalan} yazın, örneğin: "Karne gününe {kalan} kaldı!"',
+                style: TextStyle(fontSize: 12, color: Colors.black54)),
+          ],
         ]),
         SectionCard(title: 'Diğer', icon: Icons.tune, children: [
           Autocomplete<String>(

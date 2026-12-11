@@ -1,4 +1,5 @@
 import 'bot_profile.dart';
+import 'default_content.dart';
 
 /// Uygulama ilk açıldığında gelen genel (okula özel olmayan) profil.
 /// Eski sürümde koda gömülü olan sohbet cevapları buraya, düzenlenebilir veriye taşındı.
@@ -37,7 +38,15 @@ BotProfile buildDefaultProfile({String botName = 'BotDers'}) {
         'Öğretmen: Kim cevabı bilir? Tüm sınıf: Arka sıradaki arkadaş!',
       ],
       songRequestWords: ['şarkı söyle', 'şarkı çal', 'müzik çal', 'şarkı aç', 'müzik aç', 'şarkını söyle'],
+      facts: defaultFacts(),
+      factIntros: defaultFactIntros(),
+      touchReactions: defaultTouchReactions(),
+      timerStartReplies: defaultTimerStartReplies(),
+      timerEndPhrases: defaultTimerEndPhrases(),
     ),
+    quiz: defaultQuizQuestions(),
+    specialDays: defaultSpecialDays(),
+    quickPhrases: defaultQuickPhrases(),
     qa: [
       QaItem(category: 'Selamlaşma', questions: [
         'merhaba', 'selam', 'selamlar', 'hey', 'merhabalar'
@@ -107,6 +116,7 @@ BotProfile buildDefaultProfile({String botName = 'BotDers'}) {
       QaItem(category: 'Müzik', questions: ['dur', 'müziği durdur', 'şarkıyı durdur', 'sus'], answers: [
         'Tamam, durdurdum.'
       ], action: 'stopMusic', emotion: 'neutral'),
+      ...defaultFeatureQa(),
     ],
   );
 }

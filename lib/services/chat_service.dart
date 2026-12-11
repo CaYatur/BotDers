@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import '../models/bot_profile.dart';
 import '../models/face_config.dart';
@@ -8,6 +9,7 @@ import 'profile_service.dart';
 import 'robot_state.dart';
 import 'storage_service.dart';
 import 'schedule_service.dart';
+import 'stats_service.dart';
 import 'text_matcher.dart';
 import 'voice_service.dart';
 
@@ -16,6 +18,8 @@ enum ChatState {
   waitingForName,
   waitingForLastName,
   processingSchedule,
+  quiz,
+  guess,
 }
 
 enum PendingQueryType {
@@ -63,12 +67,17 @@ class ChatService extends ChangeNotifier {
 
   ChatService(this._storage, this._schedule, this._voice, this._profiles, this._music, this._robot);
 
+  /// İstatistik ve anlaşılmayan cümle kaydı (main.dart bağlar).
+  StatsService? stats;
+  final _rng = math.Random();
+
   BotProfile get _p => _profiles.profile;
 
   void init() {
     _voice.onResult = _handleVoiceResult;
     _sessionTimer = Timer.periodic(const Duration(seconds: 2), (_) {
       _checkSessionTimeout();
+      _checkQuizTimeout();
     });
   }
 
@@ -90,7 +99,22 @@ class ChatService extends ChangeNotifier {
       return;
     }
     _chatState = ChatState.idle;
-    await say(_profiles.pick(_p.conversation.greetings), emotion: Emotion.happy);
+    var text = _profiles.pick(_p.conversation.greetings);
+    final special = _todaysSpecialMessages(onlyUntimed: true);
+    if (special.isNotEmpty) text = '$text ${special.join(' ')}';
+    final bday = _p.birthdayTime.isEmpty ? _p.birthdayMessage(DateTime.now()) : '';
+    if (bday.isNotEmpty) text = '$text $bday';
+    await say(text, emotion: Emotion.happy);
+  }
+
+  List<String> _todaysSpecialMessages({bool onlyUntimed = false}) {
+    if (!_p.feature('specialDays')) return const [];
+    return _p
+        .specialDaysOn(DateTime.now())
+        .where((d) => !onlyUntimed || d.time.isEmpty)
+        .map((d) => d.message.trim())
+        .where((m) => m.isNotEmpty)
+        .toList();
   }
 
   Future<void> startListening() async {
@@ -153,7 +177,15 @@ class ChatService extends ChangeNotifier {
 
     final normalizedInput = TextMatcher.trLower(cleanedText).trim();
 
+    stats?.event('heard');
+
     switch (_chatState) {
+      case ChatState.quiz:
+        await _handleQuizAnswer(cleanedText);
+        break;
+      case ChatState.guess:
+        await _handleGuess(cleanedText);
+        break;
       case ChatState.idle:
       case ChatState.processingSchedule:
         await _handleIdleState(normalizedInput, cleanedText);
@@ -198,6 +230,7 @@ class ChatService extends ChangeNotifier {
         threshold: threshold.toDouble());
     if (match == null) return false;
     lastMatchInfo = '"${match.matchedPhrase}" (%${(match.score * 100).round()})';
+    stats?.logAnswered(match.item.id);
     await runQaItem(match.item);
     return true;
   }
@@ -223,6 +256,55 @@ class ChatService extends ChangeNotifier {
       case 'stopMusic':
         await _music.stop();
         break;
+    }
+
+    switch (item.action) {
+      case 'quiz':
+        if (answer != null) await say(answer, emotion: emotion);
+        await startQuiz();
+        return;
+      case 'riddle':
+        if (answer != null) await say(answer, emotion: emotion);
+        await startQuiz(category: 'Bilmece', count: 1);
+        return;
+      case 'math':
+        if (answer != null) await say(answer, emotion: emotion);
+        await startQuiz(mathOnly: true);
+        return;
+      case 'fact':
+        await tellFact(intro: answer);
+        return;
+      case 'timer':
+        final minutes = int.tryParse(item.actionArg.trim()) ?? TextMatcher.parseNumber(lastHeard) ?? 5;
+        await startTimer(Duration(minutes: minutes), reply: answer);
+        return;
+      case 'cancelTimer':
+        _robot.cancelTimer();
+        await say(answer ?? 'Sayacı kapattım.', emotion: emotion);
+        return;
+      case 'specialDay':
+        final msgs = _todaysSpecialMessages();
+        await say(msgs.isNotEmpty ? msgs.join(' ') : (answer ?? 'Bugün özel bir gün değil ama seninle konuşmak benim için çok özel!'),
+            emotion: msgs.isNotEmpty ? Emotion.love : emotion);
+        return;
+    }
+
+    switch (item.action) {
+      case 'guess':
+        if (answer != null) await say(answer, emotion: emotion);
+        await startGuessGame();
+        return;
+      case 'countdown':
+        await say(countdownText(item.actionArg, answer), emotion: emotion);
+        return;
+      case 'birthday':
+        final b = _p.birthdayMessage(DateTime.now());
+        await say(b.isNotEmpty ? b : (answer ?? 'Bugün listemde doğum günü olan kimse yok.'),
+            emotion: b.isNotEmpty ? Emotion.love : emotion);
+        return;
+      case 'notice':
+        await readNotices(intro: answer);
+        return;
     }
 
     if (item.action == 'playSong') {
@@ -289,12 +371,16 @@ class ChatService extends ChangeNotifier {
   Future<void> _handleIdleState(String normalized, String original) async {
     _chatState = ChatState.idle;
 
+    if (await _tryGuessStart(original)) return;
+    if (await _tryQuizStart(original)) return;
+    if (await _tryTimerRequest(original)) return;
     if (await _tryQa(original)) return;
     if (await _trySongRequest(original)) return;
 
     if (_p.feature('scheduleQueries') && await _handleScheduleQueries(normalized, original)) return;
 
     lastMatchInfo = 'Eşleşme yok';
+    stats?.logUnknown(original);
     if (_p.feature('fallbackReply') && _p.conversation.fallbacks.isNotEmpty) {
       await say(_profiles.pick(_p.conversation.fallbacks), emotion: Emotion.confused);
     } else {
@@ -662,4 +748,458 @@ class ChatService extends ChangeNotifier {
     _sessionTimer?.cancel();
     super.dispose();
   }
+
+  // ---------- Oyunlar: bilgi yarışması, bilmece, matematik ----------
+
+  final List<_QuizRound> _quizRounds = [];
+  int _quizIndex = 0;
+  int _quizCorrect = 0;
+  int _quizTries = 0;
+  DateTime _quizLastActivity = DateTime.now();
+  bool get inQuiz => _chatState == ChatState.quiz;
+
+  Future<bool> _tryQuizStart(String input) async {
+    if (!_p.feature('quiz') || _p.games.startWords.isEmpty) return false;
+    final norm = TextMatcher.normalize(input);
+    if (RegExp(r'\bbilmece').hasMatch(norm)) {
+      await startQuiz(category: 'Bilmece', count: 1);
+      return true;
+    }
+    if (RegExp(r'\b(matematik|toplama|cikarma|carpma)').hasMatch(norm) && RegExp(r'\b(sor|oyna|yap|yaris)').hasMatch(norm)) {
+      await startQuiz(mathOnly: true);
+      return true;
+    }
+    final m = bestMatch<String>(input, _p.games.startWords, (w) => [w], threshold: _p.conversation.matchThreshold);
+    if (m == null) return false;
+    lastMatchInfo = 'Oyun: "${m.matchedPhrase}"';
+    await startQuiz();
+    return true;
+  }
+
+  _QuizRound _mathRound() {
+    final g = _p.games;
+    final ops = g.mathOps.where((o) => ['+', '-', 'x'].contains(o)).toList();
+    final op = ops.isEmpty ? '+' : ops[_rng.nextInt(ops.length)];
+    final max = g.mathMax;
+    int a, b, r;
+    String word;
+    switch (op) {
+      case '-':
+        a = 1 + _rng.nextInt(max);
+        b = _rng.nextInt(a + 1);
+        r = a - b;
+        word = 'eksi';
+        break;
+      case 'x':
+        final lim = math.max(2, math.min(10, max));
+        a = 1 + _rng.nextInt(lim);
+        b = 1 + _rng.nextInt(lim);
+        r = a * b;
+        word = 'çarpı';
+        break;
+      default:
+        a = _rng.nextInt(max + 1);
+        b = _rng.nextInt(max - a + 1);
+        r = a + b;
+        word = 'artı';
+    }
+    return _QuizRound('$a $word $b kaç eder?', ['$r'], '', number: r);
+  }
+
+  /// Oyunu başlatır. [category] verilirse sadece o kategoriden sorar.
+  Future<void> startQuiz({String? category, int? count, bool mathOnly = false}) async {
+    if (!_p.feature('quiz')) {
+      await say('Şu an oyun oynayamıyorum ama sohbet edebiliriz!', emotion: Emotion.sad);
+      return;
+    }
+    final g = _p.games;
+    final total = count ?? g.quizLength;
+    final pool = mathOnly
+        ? <QuizQuestion>[]
+        : _p.quiz
+            .where((q) => q.enabled && q.question.trim().isNotEmpty && q.answers.isNotEmpty)
+            .where((q) => category == null || TextMatcher.normalize(q.category) == TextMatcher.normalize(category))
+            .toList()
+      ..shuffle(_rng);
+    _quizRounds.clear();
+    for (var i = 0; i < total; i++) {
+      final useMath = mathOnly || (g.includeMath && category == null && (pool.isEmpty || _rng.nextInt(3) == 0));
+      if (useMath) {
+        _quizRounds.add(_mathRound());
+      } else if (pool.isNotEmpty) {
+        final q = pool.removeLast();
+        _quizRounds.add(_QuizRound(q.question, q.answers, q.explanation));
+      } else {
+        break;
+      }
+    }
+    if (_quizRounds.isEmpty) {
+      await say(category == 'Bilmece' ? 'Henüz bilmece öğrenmedim.' : 'Henüz soru listem boş.', emotion: Emotion.sad);
+      return;
+    }
+    _quizIndex = 0;
+    _quizCorrect = 0;
+    _chatState = ChatState.quiz;
+    stats?.event('quiz');
+    if (_quizRounds.length > 1) {
+      await say('Haydi oynayalım! ${_quizRounds.length} soru soracağım.', emotion: Emotion.laughing);
+    }
+    await _askCurrent();
+  }
+
+  Future<void> _askCurrent() async {
+    _quizTries = 0;
+    _quizLastActivity = DateTime.now();
+    final r = _quizRounds[_quizIndex];
+    if (_quizRounds.length > 1) _robot.gameBadge = '${_quizIndex + 1}/${_quizRounds.length} • ✓ $_quizCorrect';
+    stats?.event('quizAsked');
+    final prefix = _quizRounds.length > 1 ? '${_quizIndex + 1}. soru: ' : '';
+    await say('$prefix${r.question}', emotion: Emotion.thinking);
+  }
+
+  bool _isCorrect(_QuizRound r, String input) {
+    if (r.number != null) return TextMatcher.parseNumber(input) == r.number;
+    final norm = TextMatcher.normalize(input);
+    for (final a in r.answers) {
+      final an = TextMatcher.normalize(a);
+      if (an.isEmpty) continue;
+      if (' $norm '.contains(' $an ')) return true;
+      final num = int.tryParse(an);
+      if (num != null && TextMatcher.parseNumber(input) == num) return true;
+    }
+    return bestMatch<String>(input, r.answers, (a) => [a], threshold: 0.7) != null;
+  }
+
+  bool _matchesAny(String input, List<String> words) =>
+      words.isNotEmpty && bestMatch<String>(input, words, (w) => [w], threshold: 0.8) != null;
+
+  Future<void> _handleQuizAnswer(String input) async {
+    if (_quizRounds.isEmpty) {
+      _chatState = ChatState.idle;
+      return;
+    }
+    _quizLastActivity = DateTime.now();
+    final g = _p.games;
+    final r = _quizRounds[_quizIndex];
+    if (_matchesAny(input, g.stopWords)) {
+      await _endQuiz(early: true);
+      return;
+    }
+    if (_isCorrect(r, input)) {
+      _quizCorrect++;
+      stats?.event('quizCorrect');
+      final extra = r.explanation.isNotEmpty ? ' ${r.explanation}' : '';
+      await say('${_profiles.pick(g.correctReplies, fallback: 'Doğru!')}$extra', emotion: Emotion.laughing);
+    } else if (_matchesAny(input, g.passWords)) {
+      await say('Cevap: ${r.answers.first}.', emotion: Emotion.wink);
+    } else if (_quizTries == 0) {
+      _quizTries++;
+      await say('${_profiles.pick(g.wrongReplies, fallback: 'Olmadı.')} Bir daha dene!', emotion: Emotion.confused);
+      return;
+    } else {
+      await say('${_profiles.pick(g.wrongReplies, fallback: 'Olmadı.')} Doğru cevap: ${r.answers.first}.', emotion: Emotion.sad);
+    }
+    _quizIndex++;
+    if (_quizIndex >= _quizRounds.length) {
+      await _endQuiz();
+    } else {
+      await _askCurrent();
+    }
+  }
+
+  Future<void> _endQuiz({bool early = false}) async {
+    final total = early ? _quizIndex : _quizRounds.length;
+    _chatState = ChatState.idle;
+    _robot.gameBadge = '';
+    _quizRounds.clear();
+    if (total <= 1 && !early) {
+      _voice.resumeAutoListen();
+      return; // tek bilmece: ayrıca puan söylemeye gerek yok
+    }
+    if (early && total == 0) {
+      await say('Tamam, oyunu bitirdik. İstediğin zaman yine oynarız!', emotion: Emotion.happy);
+      return;
+    }
+    final text = _profiles
+        .pick(_p.games.endPhrases, fallback: '{toplam} sorudan {dogru} tanesini bildin!')
+        .replaceAll('{dogru}', '$_quizCorrect')
+        .replaceAll('{toplam}', '$total');
+    final ratio = total == 0 ? 0 : _quizCorrect / total;
+    await say(text, emotion: ratio >= 0.8 ? Emotion.love : Emotion.happy);
+  }
+
+  /// Uzun süre cevap gelmezse oyunu sessizce bitirir.
+  void _checkQuizTimeout() {
+    if ((_chatState == ChatState.quiz || _chatState == ChatState.guess) &&
+        DateTime.now().difference(_quizLastActivity) > const Duration(seconds: 90)) {
+      _chatState = ChatState.idle;
+      _robot.gameBadge = '';
+      _quizRounds.clear();
+      _guessTarget = null;
+      notifyListeners();
+    }
+  }
+
+  // ---------- Sayı tahmin oyunu ----------
+
+  int? _guessTarget;
+  int _guessTries = 0;
+
+  bool get inGame => _chatState == ChatState.quiz || _chatState == ChatState.guess;
+
+  Future<bool> _tryGuessStart(String input) async {
+    if (!_p.feature('guessGame')) return false;
+    final n = TextMatcher.normalize(input);
+    if (!RegExp(r'\b(sayi|rakam)').hasMatch(n) || !RegExp(r'\b(tahmin|tut|bul)').hasMatch(n)) return false;
+    lastMatchInfo = 'Sayı tahmin oyunu';
+    await startGuessGame();
+    return true;
+  }
+
+  Future<void> startGuessGame() async {
+    if (!_p.feature('guessGame')) {
+      await say('Bu oyun şu an kapalı ama sohbet edebiliriz!', emotion: Emotion.sad);
+      return;
+    }
+    final max = _p.games.guessMax;
+    _guessTarget = 1 + _rng.nextInt(max);
+    _guessTries = 0;
+    _quizLastActivity = DateTime.now();
+    _chatState = ChatState.guess;
+    _robot.gameBadge = 'Sayı tahmini';
+    stats?.event('quiz');
+    await say('Aklımdan 1 ile $max arasında bir sayı tuttum. Bil bakalım hangisi?', emotion: Emotion.wink);
+  }
+
+  Future<void> _handleGuess(String input) async {
+    final target = _guessTarget;
+    if (target == null) {
+      _chatState = ChatState.idle;
+      return;
+    }
+    _quizLastActivity = DateTime.now();
+    final g = _p.games;
+    if (_matchesAny(input, g.stopWords)) {
+      _endGuess();
+      await say('Tamam, bitirdik. Tuttuğum sayı $target idi!', emotion: Emotion.wink);
+      return;
+    }
+    if (_matchesAny(input, g.passWords)) {
+      _endGuess();
+      await say('Tuttuğum sayı $target idi. Bir dahaki sefere!', emotion: Emotion.wink);
+      return;
+    }
+    final n = TextMatcher.parseNumber(input);
+    if (n == null) {
+      await say('Bir sayı söyler misin? 1 ile ${g.guessMax} arasında.', emotion: Emotion.confused);
+      return;
+    }
+    _guessTries++;
+    if (n == target) {
+      _endGuess();
+      stats?.event('quizCorrect');
+      final how = _guessTries == 1 ? 'İlk denemede bildin, inanılmaz!' : '$_guessTries denemede bildin!';
+      await say('${_profiles.pick(g.correctReplies, fallback: 'Bravo!')} Sayı $target. $how', emotion: Emotion.laughing);
+      return;
+    }
+    if (_guessTries >= 10) {
+      _endGuess();
+      await say('Çok yaklaştın ama hakkın bitti. Tuttuğum sayı $target idi.', emotion: Emotion.wink);
+      return;
+    }
+    final hint = n < target ? 'Daha büyük bir sayı söyle.' : 'Daha küçük bir sayı söyle.';
+    final close = (n - target).abs() <= (g.guessMax / 10).ceil() ? ' Çok yaklaştın!' : '';
+    await say('$hint$close', emotion: Emotion.thinking);
+  }
+
+  void _endGuess() {
+    _guessTarget = null;
+    _chatState = ChatState.idle;
+    _robot.gameBadge = '';
+  }
+
+  // ---------- Geri sayım ----------
+
+  /// [arg] "yyyy-AA-GG" veya "AA-GG" (her yıl). [template] içinde {kalan} gün sayısıdır.
+  String countdownText(String arg, String? template) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    DateTime? target = parseDay(arg.trim());
+    if (target == null) {
+      final m = RegExp(r'^\s*(\d{1,2})-(\d{1,2})\s*$').firstMatch(arg);
+      if (m != null) {
+        target = DateTime(now.year, int.parse(m.group(1)!), int.parse(m.group(2)!));
+        if (target.isBefore(today)) target = DateTime(now.year + 1, target.month, target.day);
+      }
+    }
+    if (target == null) return 'Bu geri sayımın tarihi ayarlanmamış.';
+    final days = DateTime.utc(target.year, target.month, target.day).difference(DateTime.utc(today.year, today.month, today.day)).inDays;
+    if (days < 0) return 'O gün geçti!';
+    if (days == 0) return 'O gün bugün!';
+    final t = (template == null || template.trim().isEmpty) ? '{kalan} kaldı!' : template;
+    return t.replaceAll('{kalan} gün', '{kalan}').replaceAll('{kalan}', '$days gün');
+  }
+
+  // ---------- Ekran panosu ----------
+
+  Future<void> readNotices({String? intro}) async {
+    final notices = _p.screen.notices.where((n) => n.trim().isNotEmpty).toList();
+    if (notices.isEmpty) {
+      await say(intro ?? 'Panomda şu an bir yazı yok.', emotion: Emotion.neutral);
+      return;
+    }
+    await say('${intro ?? 'Panodaki yazılar:'} ${notices.join('. ')}', emotion: Emotion.happy);
+  }
+
+  /// Yüze dokunma / basılı tutma gibi ayarlanabilir eylemler.
+  Future<void> runTouchAction(String action) async {
+    if (_robot.isSleeping) return;
+    switch (action) {
+      case 'touchReaction':
+        if (_p.feature('touchReactions')) {
+          await touchReaction();
+        } else {
+          _robot.setEmotion(Emotion.love, hold: const Duration(milliseconds: 1500));
+        }
+        break;
+      case 'greet':
+        await say(_profiles.pick(_p.conversation.greetings, fallback: '{selam}!'), emotion: Emotion.happy);
+        break;
+      case 'joke':
+        await say(_profiles.pick(_p.conversation.jokes, fallback: 'Şu an aklıma şaka gelmedi!'), emotion: Emotion.laughing);
+        break;
+      case 'fact':
+        await tellFact();
+        break;
+      case 'quiz':
+        await startQuiz();
+        break;
+      case 'riddle':
+        await startQuiz(category: 'Bilmece', count: 1);
+        break;
+      case 'guess':
+        await startGuessGame();
+        break;
+      case 'time':
+        await say('Saat {saat}.', emotion: Emotion.happy);
+        break;
+      case 'song':
+        final song = _music.defaultSong();
+        if (_p.feature('music') && song != null && _profiles.songAvailable(song)) {
+          _lastBotMessage = '♪ ${song.name} ♪';
+          notifyListeners();
+          await _music.play(song);
+        } else {
+          await say('Şarkım henüz yüklenmedi.', emotion: Emotion.sad);
+        }
+        break;
+      case 'notice':
+        await readNotices();
+        break;
+    }
+  }
+
+  // ---------- Günün bilgisi ----------
+
+  final List<int> _recentFacts = [];
+
+  /// Bilgi listesinden (son söylenenleri tekrarlamadan) bir bilgi seçer.
+  String? pickFact() {
+    final facts = _p.conversation.facts;
+    if (facts.isEmpty) return null;
+    final candidates = [for (var i = 0; i < facts.length; i++) if (!_recentFacts.contains(i)) i];
+    final idx = (candidates.isEmpty ? List.generate(facts.length, (i) => i) : candidates)[
+        _rng.nextInt(candidates.isEmpty ? facts.length : candidates.length)];
+    _recentFacts.add(idx);
+    while (_recentFacts.length > math.min(10, facts.length ~/ 2)) {
+      _recentFacts.removeAt(0);
+    }
+    return facts[idx];
+  }
+
+  Future<void> tellFact({String? intro}) async {
+    final fact = _p.feature('facts') ? pickFact() : null;
+    if (fact == null) {
+      await say('Şu an aklıma yeni bir bilgi gelmedi.', emotion: Emotion.thinking);
+      return;
+    }
+    final lead = intro ?? _profiles.pick(_p.conversation.factIntros, fallback: 'Biliyor musun?');
+    await say('$lead $fact', emotion: Emotion.surprised);
+  }
+
+  // ---------- Sayaç ----------
+
+  Future<bool> _tryTimerRequest(String input) async {
+    if (!_p.feature('timer')) return false;
+    final n = TextMatcher.normalize(input);
+    if (!RegExp(r'\b(sayac|zamanlayici|geri say|alarm)').hasMatch(n)) return false;
+    if (RegExp(r'\b(iptal|kapat|durdur|bitir|sil)').hasMatch(n)) {
+      _robot.cancelTimer();
+      await say('Sayacı kapattım.', emotion: Emotion.happy);
+      return true;
+    }
+    final num = TextMatcher.parseNumber(input);
+    if (num == null || num <= 0) {
+      if (_robot.timerActive) {
+        final r = _robot.timerRemaining!;
+        await say('Sayacın bitmesine ${_durationText(r)} var.', emotion: Emotion.happy);
+      } else {
+        await say('Kaç dakikalık sayaç kurayım? Örneğin "beş dakika sayaç kur" diyebilirsin.', emotion: Emotion.listening);
+      }
+      return true;
+    }
+    final d = RegExp(r'\bsaniye').hasMatch(n)
+        ? Duration(seconds: num)
+        : RegExp(r'\bsaat').hasMatch(n)
+            ? Duration(hours: num)
+            : Duration(minutes: num);
+    await startTimer(d);
+    return true;
+  }
+
+  static String _durationText(Duration d) {
+    final m = d.inMinutes;
+    final s = d.inSeconds % 60;
+    if (m == 0) return '$s saniye';
+    if (s == 0 || m >= 10) return '$m dakika';
+    return '$m dakika $s saniye';
+  }
+
+  Future<void> startTimer(Duration d, {String? reply}) async {
+    if (!_p.feature('timer')) {
+      await say('Sayaç özelliğim kapalı.', emotion: Emotion.sad);
+      return;
+    }
+    final clamped = d > const Duration(hours: 3) ? const Duration(hours: 3) : d;
+    if (clamped.inSeconds < 5) return;
+    _robot.startTimer(clamped);
+    stats?.event('timer');
+    final text = (reply ?? _profiles.pick(_p.conversation.timerStartReplies, fallback: 'Tamam, {sure} sayaç kurdum.'))
+        .replaceAll('{sure}', _durationText(clamped));
+    await say(text, emotion: Emotion.happy);
+  }
+
+  /// Süre bitince zamanlayıcıdan çağrılır.
+  Future<void> timerFinished() async {
+    _robot.cancelTimer();
+    await say(_profiles.pick(_p.conversation.timerEndPhrases, fallback: 'Süre doldu!'), emotion: Emotion.surprised);
+  }
+
+  // ---------- Dokunma tepkisi ----------
+
+  Future<void> touchReaction() async {
+    if (!_p.feature('touchReactions') || _voice.state == VoiceState.speaking || _robot.isSleeping) return;
+    stats?.event('touch');
+    _robot.markInteraction();
+    final text = _profiles.pick(_p.conversation.touchReactions, fallback: 'Hihi, gıdıklanıyorum!');
+    await say(text, emotion: Emotion.love);
+  }
+}
+
+class _QuizRound {
+  final String question;
+  final List<String> answers;
+  final String explanation;
+  final int? number;
+  _QuizRound(this.question, this.answers, this.explanation, {this.number});
 }

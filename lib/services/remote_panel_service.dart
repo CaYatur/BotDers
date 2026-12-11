@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
@@ -15,6 +16,8 @@ import 'robot_state.dart';
 import 'scheduler_service.dart';
 import 'storage_service.dart';
 import 'voice_service.dart';
+import 'stats_service.dart';
+import 'presence_service.dart';
 
 /// Aynı Wi-Fi ağındaki bir bilgisayar ya da telefondan tarayıcıyla robotu yönetmek için
 /// küçük bir web paneli. İnternete açılmaz; yalnız yerel ağdan erişilir.
@@ -30,6 +33,36 @@ class RemotePanelService extends ChangeNotifier {
 
   RemotePanelService(this._storage, this._profiles, this._chat, this._music, this._robot, this._scheduler, this._voice);
 
+  StatsService? stats;
+  PresenceService? presence;
+
+  /// Sensörlerin (ESP32) şifre yerine kullandığı anahtar. Cihaza özeldir, profil dosyasına girmez.
+  String _sensorKey = '';
+  String get sensorKey => _sensorKey;
+
+  Future<void> loadSensorKey() async {
+    final box = await _storage.openRawBox('botProfile');
+    var k = box.get('sensorKey');
+    if (k is! String || k.length < 8) {
+      k = _randomKey();
+      await box.put('sensorKey', k);
+    }
+    _sensorKey = k;
+  }
+
+  Future<void> regenerateSensorKey() async {
+    _sensorKey = _randomKey();
+    final box = await _storage.openRawBox('botProfile');
+    await box.put('sensorKey', _sensorKey);
+    notifyListeners();
+  }
+
+  static String _randomKey() {
+    const chars = 'abcdefghjkmnpqrstuvwxyz23456789';
+    final r = Random.secure();
+    return List.generate(12, (_) => chars[r.nextInt(chars.length)]).join();
+  }
+
   HttpServer? _server;
   bool get running => _server != null;
   int get port => _server?.port ?? _profiles.profile.remotePort;
@@ -41,9 +74,13 @@ class RemotePanelService extends ChangeNotifier {
 
   static const int _maxUpload = 60 * 1024 * 1024; // 60 MB
 
-  /// Profildeki "remotePanel" özelliğine göre başlatır ya da durdurur.
+  /// Yalnız kapı sensörü için mi açık (yönetim sayfaları kapalı)?
+  bool get sensorOnly => !_profiles.feature('remotePanel') && _profiles.feature('presenceSensor');
+
+  /// Profildeki "remotePanel" ve "presenceSensor" özelliklerine göre başlatır ya da durdurur.
+  /// Sensör tek başına açıksa sunucu yalnız sensör adresine cevap verir.
   Future<void> sync() async {
-    final want = _profiles.feature('remotePanel');
+    final want = _profiles.feature('remotePanel') || _profiles.feature('presenceSensor');
     if (want && !running) {
       await start();
     } else if (!want && running) {
@@ -57,7 +94,7 @@ class RemotePanelService extends ChangeNotifier {
   Future<void> start() async {
     if (kIsWeb) return;
     error = '';
-    if (_storage.isDefaultPassword) {
+    if (_storage.isDefaultPassword && !sensorOnly) {
       error = 'Önce yönetim şifresini değiştirin (1234 ile uzaktan erişim açılmaz).';
       notifyListeners();
       return;
@@ -115,6 +152,19 @@ class RemotePanelService extends ChangeNotifier {
       if (DateTime.now().isBefore(_lockedUntil)) {
         res.statusCode = 429;
         res.write('Çok fazla hatalı giriş. Biraz sonra tekrar deneyin.');
+        await res.close();
+        return;
+      }
+      // Sensörler (ESP32 vb.) şifre yerine anahtarla gelir.
+      if (req.uri.path == '/api/presence' && _sensorKey.isNotEmpty && req.uri.queryParameters['key'] == _sensorKey) {
+        final sensor = req.uri.queryParameters['sensor'] ?? 'motion';
+        res.write(presence?.sensorEvent(sensor) ?? 'yok');
+        await res.close();
+        return;
+      }
+      if (sensorOnly) {
+        res.statusCode = 404;
+        res.write('Uzaktan yönetim kapalı');
         await res.close();
         return;
       }
@@ -195,12 +245,114 @@ class RemotePanelService extends ChangeNotifier {
           for (final s in p.songs) {'id': s.id, 'name': s.name, 'ready': _profiles.songAvailable(s)}
         ],
         'announcements': [
-          for (final a in p.announcements)
+          for (final a in _scheduler.allAnnouncements())
             {'id': a.id, 'label': a.label, 'time': a.time, 'enabled': a.enabled, 'days': ProfileService.daysLabel(a.days)}
         ],
         'emotions': Emotion.values.map((e) => e.name).toList(),
+        'quickPhrases': p.quickPhrases,
+        'timer': _robot.timerRemaining?.inSeconds,
+        'game': _robot.gameBadge,
+        'presence': presence == null
+            ? null
+            : {
+                'status': presence!.status,
+                'face': presence!.faceVisible,
+                'last': presence!.lastEvent,
+                'today': presence!.greetedToday,
+              },
+        'sensorKey': _sensorKey,
+        'holiday': _scheduler.isHolidayToday(),
+        'specialToday': p.feature('specialDays') ? p.specialDaysOn(DateTime.now()).map((d) => d.message).toList() : [],
+        'features': {for (final f in allFeatures) f.key: p.feature(f.key)},
+        'featureTitles': {for (final f in allFeatures) f.key: f.title},
       });
       return;
+    }
+
+    if (m == 'POST' && path == '/api/feature') {
+      final body = await _jsonBody(req);
+      final key = body['key']?.toString() ?? '';
+      if (!allFeatures.any((f) => f.key == key)) return _json(res, {'ok': false, 'error': 'Bilinmeyen özellik'});
+      await _profiles.update((pp) => pp.features[key] = body['on'] == true);
+      return _json(res, {'ok': true});
+    }
+
+    if (m == 'GET' && path == '/api/stats') {
+      final st = stats;
+      if (st == null) return _json(res, {'ok': false});
+      final qaById = {for (final q in p.qa) q.id: q};
+      _json(res, {
+        'today': st.day(DateTime.now()),
+        'week': st.lastDays(7),
+        'unknown': [
+          for (final u in st.unknownSorted().take(60)) {'text': u.text, 'count': u.count, 'last': u.last.toIso8601String()}
+        ],
+        'top': [
+          for (final e in st.topQa(10))
+            {'question': qaById[e.key]?.questions.firstOrNull ?? e.key, 'count': e.value}
+        ],
+      });
+      return;
+    }
+
+    if (m == 'POST' && path == '/api/unknown/dismiss') {
+      final body = await _jsonBody(req);
+      stats?.dismissUnknown(body['text']?.toString() ?? '');
+      return _json(res, {'ok': true});
+    }
+
+    if (m == 'POST' && path == '/api/unknown/add') {
+      final body = await _jsonBody(req);
+      final text = (body['text'] ?? '').toString().trim();
+      final answer = (body['answer'] ?? '').toString().trim();
+      if (text.isEmpty || answer.isEmpty) return _json(res, {'ok': false, 'error': 'Soru ve cevap gerekli'});
+      await _profiles.update((pp) => pp.qa.add(QaItem(category: 'Öğrenilen', questions: [text], answers: [answer])));
+      stats?.dismissUnknown(text);
+      return _json(res, {'ok': true});
+    }
+
+    if (m == 'POST' && path == '/api/game') {
+      final body = await _jsonBody(req);
+      _robot.wakeFor(const Duration(minutes: 10));
+      switch (body['type']) {
+        case 'riddle':
+          unawaited(_chat.startQuiz(category: 'Bilmece', count: 1));
+          break;
+        case 'math':
+          unawaited(_chat.startQuiz(mathOnly: true));
+          break;
+        case 'fact':
+          unawaited(_chat.tellFact());
+          break;
+        case 'guess':
+          unawaited(_chat.startGuessGame());
+          break;
+        case 'notices':
+          unawaited(_chat.readNotices());
+          break;
+        default:
+          unawaited(_chat.startQuiz());
+      }
+      return _json(res, {'ok': true});
+    }
+
+    if (m == 'POST' && path == '/api/timer') {
+      final body = await _jsonBody(req);
+      if (body['cancel'] == true) {
+        _robot.cancelTimer();
+      } else {
+        final minutes = (body['minutes'] as num?)?.toDouble() ?? 5;
+        unawaited(_chat.startTimer(Duration(seconds: (minutes * 60).round())));
+      }
+      return _json(res, {'ok': true});
+    }
+
+    if ((m == 'POST' || m == 'GET') && path == '/api/presence') {
+      final sensor = req.uri.queryParameters['sensor'];
+      if (sensor != null) return _json(res, {'ok': true, 'result': presence?.sensorEvent(sensor)});
+      final body = m == 'POST' ? await _jsonBody(req) : <String, dynamic>{};
+      final ok = await presence?.trigger(body['mode']?.toString() ?? 'auto', source: 'panel') ?? false;
+      return _json(res, {'ok': ok});
     }
 
     if (m == 'POST' && path == '/api/say') {
@@ -264,7 +416,7 @@ class RemotePanelService extends ChangeNotifier {
 
     if (m == 'POST' && path.startsWith('/api/announce/')) {
       final id = path.substring('/api/announce/'.length);
-      final a = p.announcements.where((x) => x.id == id).firstOrNull;
+      final a = _scheduler.allAnnouncements().where((x) => x.id == id).firstOrNull;
       if (a == null) return _json(res, {'ok': false, 'error': 'Duyuru bulunamadı'});
       unawaited(_scheduler.fire(a));
       return _json(res, {'ok': true});

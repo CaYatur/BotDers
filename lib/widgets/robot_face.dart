@@ -20,6 +20,12 @@ class RobotFace extends StatefulWidget {
   final double Function()? micLevel;
   final bool listening;
 
+  /// Özel gün / doğum günü: parti şapkası ve konfeti.
+  final bool party;
+
+  /// Gözlerin bakacağı nokta (-1..1). null ise robot kendi kendine etrafa bakar.
+  final Offset? Function()? gazeTarget;
+
   const RobotFace({
     super.key,
     required this.config,
@@ -27,6 +33,8 @@ class RobotFace extends StatefulWidget {
     this.mouthLevel,
     this.micLevel,
     this.listening = false,
+    this.party = false,
+    this.gazeTarget,
   });
 
   @override
@@ -40,6 +48,7 @@ class FaceAnim extends ChangeNotifier {
   double gazeX = 0, gazeY = 0;
   double mouth = 0;
   double mic = 0;
+  Color? eyeColor;
   void tick() => notifyListeners();
 }
 
@@ -71,9 +80,15 @@ class _RobotFaceState extends State<RobotFace> with SingleTickerProviderStateMix
     a.t += dt * speed;
 
     // Duyguya yumuşak geçiş
-    final target = FacePose.forEmotion(widget.emotion);
+    final strength = cfg.expressionStrength;
+    final rawTarget = FacePose.forEmotion(widget.emotion);
+    final target = strength == 1.0 ? rawTarget : FacePose.lerp(const FacePose(), rawTarget, strength).clamped();
     final k = 1 - math.exp(-dt * 7);
     a.pose = FacePose.lerp(a.pose, target, k);
+
+    // Duyguya göre göz rengi
+    final wantColor = cfg.emotionColors ? (cfg.emotionEyeColors[widget.emotion.name] ?? cfg.eyeColor) : cfg.eyeColor;
+    a.eyeColor = a.eyeColor == null ? wantColor : Color.lerp(a.eyeColor, wantColor, 1 - math.exp(-dt * 5));
 
     // Göz kırpma
     final sleeping = widget.emotion == Emotion.sleeping;
@@ -101,6 +116,12 @@ class _RobotFaceState extends State<RobotFace> with SingleTickerProviderStateMix
     if (widget.listening || !cfg.lookAround) {
       _targetGX = 0;
       _targetGY = 0;
+    }
+    final look = sleeping ? null : widget.gazeTarget?.call();
+    if (look != null) {
+      _targetGX = look.dx.clamp(-1.0, 1.0);
+      _targetGY = look.dy.clamp(-1.0, 1.0) * 0.7;
+      _nextGaze = a.t + 1.5;
     }
     final gk = 1 - math.exp(-dt * 9);
     a.gazeX += (_targetGX + a.pose.gazeX - a.gazeX) * gk;
@@ -132,6 +153,7 @@ class _RobotFaceState extends State<RobotFace> with SingleTickerProviderStateMix
           config: widget.config,
           emotion: widget.emotion,
           listening: widget.listening,
+          party: widget.party,
         ),
         child: const SizedBox.expand(),
       ),
@@ -144,13 +166,18 @@ class RobotFacePainter extends CustomPainter {
   final FaceConfig config;
   final Emotion emotion;
   final bool listening;
+  final bool party;
 
   RobotFacePainter({
     required this.anim,
     required this.config,
     required this.emotion,
     required this.listening,
+    this.party = false,
   }) : super(repaint: anim);
+
+  Color get _eye => anim.eyeColor ?? config.eyeColor;
+  Color _tint(Color part) => config.emotionColors && part == config.eyeColor ? _eye : part;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -161,21 +188,24 @@ class RobotFacePainter extends CustomPainter {
     final t = anim.t;
 
     // Arka plan
-    final bgRect = Offset.zero & size;
-    canvas.drawRect(
-      bgRect,
-      Paint()
-        ..shader = ui.Gradient.linear(Offset(w / 2, 0), Offset(w / 2, h), [c.bgTop, c.bgBottom]),
-    );
-    canvas.drawRect(
-      bgRect,
-      Paint()
-        ..shader = ui.Gradient.radial(
-          Offset(w / 2, h * 0.45),
-          math.max(w, h) * 0.75,
-          [Colors.white.withValues(alpha: 0.06), Colors.black.withValues(alpha: 0.25)],
-        ),
-    );
+    if (c.flip) {
+      canvas.save();
+      canvas.translate(w, h);
+      canvas.rotate(math.pi);
+    }
+    _drawBackground(canvas, size, t);
+    _drawParticles(canvas, size, t, c.particles, c.particleColor, c.particleAmount, c.particleSpeed);
+    if (party && c.specialDayParty && c.particles != 'confetti') {
+      _drawParticles(canvas, size, t, 'confetti', Colors.white, 0.45, 1);
+    }
+
+    // Yerleşim: yüzü büyüt / küçült / kaydır
+    canvas.save();
+    if (c.faceScale != 1 || c.faceOffsetX != 0 || c.faceOffsetY != 0) {
+      canvas.translate(w / 2 + c.faceOffsetX * w, h / 2 + c.faceOffsetY * h);
+      canvas.scale(c.faceScale);
+      canvas.translate(-w / 2, -h / 2);
+    }
 
     // Yüz ölçüsü: yatay tablette yüksekliğe göre, dikeyde genişliğe göre sınırla
     final unit = math.min(w, h * 1.7);
@@ -196,7 +226,7 @@ class RobotFacePainter extends CustomPainter {
 
     final open = (pose.openness * anim.blink).clamp(0.0, 1.0);
     final heartEyes = emotion == Emotion.love;
-    final eyeColor = heartEyes ? const Color(0xFFFF5C8A) : c.eyeColor;
+    final eyeColor = heartEyes ? const Color(0xFFFF5C8A) : _eye;
 
     for (final side in [-1, 1]) {
       final center = side < 0 ? leftC : rightC;
@@ -231,7 +261,7 @@ class RobotFacePainter extends CustomPainter {
     // Kaşlar
     if (c.brows) {
       final bp = Paint()
-        ..color = c.browColor
+        ..color = _tint(c.browColor)
         ..strokeWidth = math.max(2, c.browThickness * h)
         ..strokeCap = StrokeCap.round
         ..style = PaintingStyle.stroke;
@@ -277,6 +307,12 @@ class RobotFacePainter extends CustomPainter {
     // Süslemeler
     _drawExtras(canvas, size, unit, leftC, rightC, eyeW, eyeH);
 
+    // Aksesuar
+    final acc = party && c.specialDayParty ? 'partyHat' : c.accessory;
+    if (acc != 'none') _drawAccessory(canvas, acc, leftC, rightC, eyeW, eyeH, unit, h);
+
+    canvas.restore(); // yerleşim
+
     // Dinleme göstergesi
     if (listening) _drawListening(canvas, size, unit);
 
@@ -285,6 +321,306 @@ class RobotFacePainter extends CustomPainter {
       for (double y = 0; y < h; y += 4) {
         canvas.drawRect(Rect.fromLTWH(0, y, w, 1.5), sp);
       }
+    }
+
+    if (c.frame) {
+      final short = math.min(w, h);
+      final fw = c.frameWidth * short;
+      final r = RRect.fromRectAndRadius(
+        Rect.fromLTWH(fw / 2, fw / 2, w - fw, h - fw),
+        Radius.circular(c.frameRadius * short),
+      );
+      // çerçevenin dışını da doldur (köşeler)
+      final outer = Path()..addRect(Offset.zero & size);
+      final inner = Path()..addRRect(r.deflate(fw / 2));
+      canvas.drawPath(Path.combine(PathOperation.difference, outer, inner), Paint()..color = c.frameColor);
+      canvas.drawRRect(
+        r.deflate(fw / 2),
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = math.max(1.5, fw * 0.15)
+          ..color = Colors.black.withValues(alpha: 0.25),
+      );
+    }
+    if (c.flip) canvas.restore();
+  }
+
+  // ---------------- Arka plan ----------------
+
+  void _drawBackground(Canvas canvas, Size size, double t) {
+    final c = config;
+    final w = size.width, h = size.height;
+    final bgRect = Offset.zero & size;
+    final partyNow = c.bgStyle == 'party' || (c.musicParty && emotion == Emotion.music);
+    switch (c.bgStyle) {
+      case 'image':
+        // Resim, yüzün arkasındaki ayrı katmanda çizilir; burada yalnızca karartma.
+        if (c.bgImageDim > 0) canvas.drawRect(bgRect, Paint()..color = Colors.black.withValues(alpha: c.bgImageDim));
+        break;
+      case 'solid':
+        canvas.drawRect(bgRect, Paint()..color = c.bgBottom);
+        break;
+      case 'radial':
+        canvas.drawRect(
+          bgRect,
+          Paint()..shader = ui.Gradient.radial(Offset(w / 2, h * 0.45), math.max(w, h) * 0.7, [c.bgTop, c.bgBottom]),
+        );
+        break;
+      default:
+        canvas.drawRect(
+          bgRect,
+          Paint()..shader = ui.Gradient.linear(Offset(w / 2, 0), Offset(w / 2, h), [c.bgTop, c.bgBottom]),
+        );
+    }
+    if (partyNow) {
+      // Yavaşça dönen renkli ışık lekeleri
+      for (int i = 0; i < 4; i++) {
+        final hue = (t * 40 + i * 90) % 360;
+        final col = HSVColor.fromAHSV(1, hue, 0.8, 1).toColor();
+        final ang = t * 0.4 + i * math.pi / 2;
+        final center = Offset(w / 2 + math.cos(ang) * w * 0.35, h / 2 + math.sin(ang * 1.3) * h * 0.35);
+        canvas.drawCircle(
+          center,
+          math.max(w, h) * 0.45,
+          Paint()
+            ..shader = ui.Gradient.radial(center, math.max(w, h) * 0.45, [col.withValues(alpha: 0.35), col.withValues(alpha: 0)]),
+        );
+      }
+    }
+    if (c.vignette) {
+      canvas.drawRect(
+        bgRect,
+        Paint()
+          ..shader = ui.Gradient.radial(
+            Offset(w / 2, h * 0.45),
+            math.max(w, h) * 0.75,
+            [Colors.white.withValues(alpha: 0.06), Colors.black.withValues(alpha: 0.25)],
+          ),
+      );
+    }
+  }
+
+  static double _hash(int i, int salt) {
+    final x = math.sin(i * 12.9898 + salt * 78.233) * 43758.5453;
+    return x - x.floorToDouble();
+  }
+
+  void _drawParticles(Canvas canvas, Size size, double t, String kind, Color color, double amount, double speed) {
+    if (kind == 'none' || amount <= 0) return;
+    final w = size.width, h = size.height;
+    final unit = math.min(w, h);
+    final n = (8 + amount * 60).round();
+    final p = Paint();
+    const confettiColors = [
+      Color(0xFFFF5C8A),
+      Color(0xFFFFD166),
+      Color(0xFF06D6A0),
+      Color(0xFF4CC9F0),
+      Color(0xFFB388FF),
+      Color(0xFFFF9F1C),
+    ];
+    for (int i = 0; i < n; i++) {
+      final rx = _hash(i, 1), ry = _hash(i, 2), rs = _hash(i, 3), rp = _hash(i, 4);
+      final sz = unit * (0.006 + rs * 0.014);
+      switch (kind) {
+        case 'stars':
+        case 'sparkles':
+          final tw = 0.5 + 0.5 * math.sin(t * speed * (1.5 + rs * 3) + rp * 6.28);
+          final pos = Offset(rx * w, ry * h);
+          p.color = color.withValues(alpha: color.a * (kind == 'stars' ? 0.25 + 0.65 * tw : tw));
+          if (kind == 'stars') {
+            canvas.drawCircle(pos, sz * 0.35, p);
+          } else {
+            _drawSparkle(canvas, pos, sz * 1.4 * (0.5 + tw * 0.5), p);
+          }
+          break;
+        case 'bubbles':
+          final y = h + sz * 4 - ((t * speed * (0.04 + rs * 0.06) + ry) % 1.0) * (h + sz * 8);
+          final x = rx * w + math.sin(t * speed + rp * 6) * unit * 0.02;
+          p
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = math.max(1, sz * 0.15)
+            ..color = color.withValues(alpha: color.a * 0.5);
+          canvas.drawCircle(Offset(x, y), sz * 1.6, p);
+          p.style = PaintingStyle.fill;
+          break;
+        case 'snow':
+          final y = -sz * 4 + ((t * speed * (0.05 + rs * 0.06) + ry) % 1.0) * (h + sz * 8);
+          final x = rx * w + math.sin(t * speed * 0.8 + rp * 6) * unit * 0.03;
+          p.color = color.withValues(alpha: color.a * (0.5 + rs * 0.4));
+          canvas.drawCircle(Offset(x, y), sz * 0.6, p);
+          break;
+        case 'hearts':
+          final y = h + sz * 4 - ((t * speed * (0.04 + rs * 0.05) + ry) % 1.0) * (h + sz * 8);
+          final x = rx * w + math.sin(t * speed + rp * 6) * unit * 0.02;
+          p.color = color.withValues(alpha: color.a * 0.55);
+          _drawHeart(canvas, Offset(x, y), sz * 2.2, p);
+          break;
+        case 'confetti':
+          final y = -sz * 4 + ((t * speed * (0.06 + rs * 0.08) + ry) % 1.0) * (h + sz * 8);
+          final x = rx * w + math.sin(t * speed * 1.3 + rp * 6) * unit * 0.025;
+          p.color = confettiColors[i % confettiColors.length].withValues(alpha: 0.85);
+          canvas.save();
+          canvas.translate(x, y);
+          canvas.rotate(t * speed * (1 + rs * 3) + rp * 6);
+          canvas.drawRect(Rect.fromCenter(center: Offset.zero, width: sz * 1.4, height: sz * 0.6), p);
+          canvas.restore();
+          break;
+      }
+    }
+  }
+
+  void _drawSparkle(Canvas canvas, Offset c, double s, Paint p) {
+    final path = Path()
+      ..moveTo(c.dx, c.dy - s)
+      ..quadraticBezierTo(c.dx, c.dy, c.dx + s, c.dy)
+      ..quadraticBezierTo(c.dx, c.dy, c.dx, c.dy + s)
+      ..quadraticBezierTo(c.dx, c.dy, c.dx - s, c.dy)
+      ..quadraticBezierTo(c.dx, c.dy, c.dx, c.dy - s)
+      ..close();
+    canvas.drawPath(path, p);
+  }
+
+  // ---------------- Aksesuar ----------------
+
+  void _drawAccessory(Canvas canvas, String kind, Offset lc, Offset rc, double eyeW, double eyeH, double unit, double h) {
+    final col = kind == 'partyHat' && config.accessory != 'partyHat' ? const Color(0xFFFF5C8A) : config.accessoryColor;
+    final fill = Paint()..color = col;
+    final dark = Paint()..color = Color.lerp(col, Colors.black, 0.35)!;
+    final cx = (lc.dx + rc.dx) / 2;
+    final top = math.min(lc.dy, rc.dy) - eyeH / 2; // gözlerin üstü
+    final span = (rc.dx - lc.dx) + eyeW;
+    final t = anim.t;
+    switch (kind) {
+      case 'antenna':
+        final baseY = math.max(top - h * 0.02, h * 0.16);
+        final tipY = math.max(baseY - h * 0.12, h * 0.05);
+        final sway = math.sin(t * 2) * unit * 0.01;
+        final stroke = Paint()
+          ..color = col
+          ..strokeWidth = math.max(3, unit * 0.008)
+          ..strokeCap = StrokeCap.round;
+        canvas.drawLine(Offset(cx, baseY), Offset(cx + sway, tipY), stroke);
+        final glow = 0.6 + 0.4 * math.sin(t * 4).abs();
+        canvas.drawCircle(Offset(cx + sway, tipY), unit * 0.022, Paint()..color = col.withValues(alpha: glow));
+        canvas.drawCircle(Offset(cx + sway - unit * 0.006, tipY - unit * 0.006), unit * 0.006,
+            Paint()..color = Colors.white.withValues(alpha: 0.7));
+        break;
+      case 'bow':
+        final y = math.max(top - h * 0.08, h * 0.06);
+        final bx = rc.dx + eyeW * 0.6;
+        final s = unit * 0.05;
+        final l = Path()
+          ..moveTo(bx, y)
+          ..lineTo(bx - s * 1.4, y - s * 0.8)
+          ..lineTo(bx - s * 1.4, y + s * 0.8)
+          ..close();
+        final r = Path()
+          ..moveTo(bx, y)
+          ..lineTo(bx + s * 1.4, y - s * 0.8)
+          ..lineTo(bx + s * 1.4, y + s * 0.8)
+          ..close();
+        canvas.drawPath(l, fill);
+        canvas.drawPath(r, fill);
+        canvas.drawCircle(Offset(bx, y), s * 0.4, dark);
+        break;
+      case 'glasses':
+        final stroke = Paint()
+          ..color = col
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = math.max(3, unit * 0.01);
+        final rw = eyeW * 1.7, rh = math.min(eyeH * 1.05, eyeW * 1.7);
+        for (final c in [lc, rc]) {
+          canvas.drawRRect(
+            RRect.fromRectAndRadius(Rect.fromCenter(center: c, width: rw, height: rh), Radius.circular(rw * 0.3)),
+            stroke,
+          );
+        }
+        canvas.drawLine(Offset(lc.dx + rw / 2, lc.dy - rh * 0.15), Offset(rc.dx - rw / 2, rc.dy - rh * 0.15), stroke);
+        break;
+      case 'headphones':
+        final stroke = Paint()
+          ..color = col
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = math.max(4, unit * 0.022)
+          ..strokeCap = StrokeCap.round;
+        final r = span * 0.78;
+        final cy = lc.dy + eyeH * 0.1;
+        canvas.drawArc(Rect.fromCircle(center: Offset(cx, cy), radius: r), math.pi * 1.08, math.pi * 0.84, false, stroke);
+        for (final side in [-1, 1]) {
+          final ang = side < 0 ? math.pi * 1.08 : math.pi * 1.92;
+          final p = Offset(cx + math.cos(ang) * r, cy + math.sin(ang) * r);
+          canvas.drawRRect(
+            RRect.fromRectAndRadius(
+              Rect.fromCenter(center: p + Offset(0, unit * 0.05), width: unit * 0.06, height: unit * 0.13),
+              Radius.circular(unit * 0.025),
+            ),
+            fill,
+          );
+        }
+        break;
+      case 'partyHat':
+        final baseY = math.max(top - h * 0.02, h * 0.18);
+        final hx = cx + span * 0.18;
+        final hh = math.min(unit * 0.2, (baseY - h * 0.04) / math.cos(0.25));
+        final hw = hh * 0.65;
+        canvas.save();
+        canvas.translate(hx, baseY);
+        canvas.rotate(0.25);
+        final hat = Path()
+          ..moveTo(-hw / 2, 0)
+          ..lineTo(0, -hh)
+          ..lineTo(hw / 2, 0)
+          ..close();
+        canvas.drawPath(hat, fill);
+        canvas.save();
+        canvas.clipPath(hat);
+        final stripe = Paint()..color = Colors.white.withValues(alpha: 0.6);
+        for (int i = 0; i < 4; i++) {
+          canvas.drawRect(Rect.fromLTWH(-hw, -hh * (0.15 + i * 0.25), hw * 2, hh * 0.08), stripe);
+        }
+        canvas.restore();
+        canvas.drawCircle(Offset(0, -hh), unit * 0.02, Paint()..color = const Color(0xFFFFD166));
+        canvas.restore();
+        break;
+      case 'crown':
+        final baseY = math.max(top - h * 0.02, h * 0.16);
+        final cw = span * 0.5, ch = math.min(unit * 0.1, baseY - h * 0.04);
+        final path = Path()..moveTo(cx - cw / 2, baseY);
+        const pts = 5;
+        for (int i = 0; i <= pts * 2; i++) {
+          final x = cx - cw / 2 + cw * i / (pts * 2);
+          final y = i.isEven ? baseY - ch : baseY - ch * 0.45;
+          path.lineTo(x, y);
+        }
+        path
+          ..lineTo(cx + cw / 2, baseY)
+          ..close();
+        canvas.drawPath(path, fill);
+        for (int i = 0; i <= pts; i++) {
+          canvas.drawCircle(Offset(cx - cw / 2 + cw * i / pts, baseY - ch), unit * 0.008, Paint()..color = Colors.white);
+        }
+        break;
+      case 'gradCap':
+        final baseY = math.max(top - h * 0.07, h * 0.13);
+        final bw = span * 0.62, bh = unit * 0.045;
+        final board = Path()
+          ..moveTo(cx - bw / 2, baseY)
+          ..lineTo(cx, baseY - bh)
+          ..lineTo(cx + bw / 2, baseY)
+          ..lineTo(cx, baseY + bh)
+          ..close();
+        canvas.drawRect(Rect.fromCenter(center: Offset(cx, baseY + bh * 0.9), width: bw * 0.45, height: bh * 1.4), dark);
+        canvas.drawPath(board, fill);
+        final tassel = Paint()
+          ..color = const Color(0xFFFFD166)
+          ..strokeWidth = math.max(2, unit * 0.005)
+          ..strokeCap = StrokeCap.round;
+        final sway = math.sin(t * 1.8) * unit * 0.008;
+        canvas.drawLine(Offset(cx, baseY), Offset(cx + bw * 0.42, baseY + bh * 0.2), tassel);
+        canvas.drawLine(Offset(cx + bw * 0.42, baseY + bh * 0.2), Offset(cx + bw * 0.42 + sway, baseY + bh * 2.4), tassel);
+        canvas.drawCircle(Offset(cx + bw * 0.42 + sway, baseY + bh * 2.5), unit * 0.008, tassel);
+        break;
     }
   }
 
@@ -323,6 +659,15 @@ class RobotFacePainter extends CustomPainter {
     final eh = math.max(e.height * e.open, e.width * 0.2);
     final rect = Rect.fromCenter(center: e.center, width: e.width, height: eh);
     canvas.drawPath(_eyePath(c.eyeShape, rect), fill);
+    if (c.eyeOutline && layerPaint == null) {
+      canvas.drawPath(
+        _eyePath(c.eyeShape, rect.inflate(size.height * c.eyeOutlineWidth * 0.5)),
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = math.max(1.5, size.height * c.eyeOutlineWidth)
+          ..color = c.eyeOutlineColor,
+      );
+    }
 
     final cut = Paint()..blendMode = BlendMode.dstOut;
 
@@ -423,8 +768,9 @@ class RobotFacePainter extends CustomPainter {
     final th = math.max(3.0, c.mouthThickness * h);
     final left = cx - mw / 2, right = cx + mw / 2;
 
+    final mouthColor = _tint(c.mouthColor);
     final stroke = Paint()
-      ..color = c.mouthColor
+      ..color = mouthColor
       ..style = PaintingStyle.stroke
       ..strokeWidth = th
       ..strokeCap = StrokeCap.round
@@ -457,7 +803,7 @@ class RobotFacePainter extends CustomPainter {
         const n = 9;
         final gap = mw / n;
         final bw = gap * 0.55;
-        final barPaint = Paint()..color = c.mouthColor;
+        final barPaint = Paint()..color = mouthColor;
         for (int i = 0; i < n; i++) {
           final x = left + gap * (i + 0.5);
           final rel = (i - (n - 1) / 2) / ((n - 1) / 2); // -1..1
@@ -554,7 +900,7 @@ class RobotFacePainter extends CustomPainter {
           final x = rc.dx + eyeW * 0.8 + p * unit * 0.12;
           final y = rc.dy - eyeH * 0.4 - p * h * 0.3;
           _text(canvas, 'Z', Offset(x, y), unit * (0.035 + p * 0.04),
-              config.eyeColor.withValues(alpha: (1 - p) * 0.9));
+              _eye.withValues(alpha: (1 - p) * 0.9));
         }
         break;
       case Emotion.music:
@@ -564,7 +910,7 @@ class RobotFacePainter extends CustomPainter {
           final x = (leftSide ? lc.dx - eyeW * 1.4 : rc.dx + eyeW * 1.4) + math.sin(t * 2 + i) * unit * 0.02;
           final y = h * 0.85 - p * h * 0.75;
           _text(canvas, i % 3 == 0 ? '♫' : '♪', Offset(x, y), unit * 0.05,
-              config.eyeColor.withValues(alpha: math.sin(p * math.pi) * 0.9));
+              _eye.withValues(alpha: math.sin(p * math.pi) * 0.9));
         }
         break;
       case Emotion.love:
@@ -583,17 +929,17 @@ class RobotFacePainter extends CustomPainter {
           canvas.drawCircle(
             Offset(rc.dx + eyeW * (0.9 + i * 0.45), rc.dy - eyeH * 0.75 - i * h * 0.02),
             unit * (0.009 + i * 0.004),
-            Paint()..color = config.eyeColor.withValues(alpha: a),
+            Paint()..color = _eye.withValues(alpha: a),
           );
         }
         break;
       case Emotion.surprised:
         _text(canvas, '!', Offset(rc.dx + eyeW * 1.1, rc.dy - eyeH * 0.6), unit * 0.07,
-            config.eyeColor.withValues(alpha: 0.5 + 0.5 * math.sin(t * 8).abs()));
+            _eye.withValues(alpha: 0.5 + 0.5 * math.sin(t * 8).abs()));
         break;
       case Emotion.confused:
         _text(canvas, '?', Offset(rc.dx + eyeW * 1.1, rc.dy - eyeH * 0.6), unit * 0.07,
-            config.eyeColor.withValues(alpha: 0.8));
+            _eye.withValues(alpha: 0.8));
         break;
       default:
         break;
@@ -604,7 +950,7 @@ class RobotFacePainter extends CustomPainter {
     final w = size.width, h = size.height;
     final cy = h * 0.94;
     final level = anim.mic;
-    final p = Paint()..color = config.eyeColor.withValues(alpha: 0.85);
+    final p = Paint()..color = _eye.withValues(alpha: 0.85);
     const n = 5;
     for (int i = 0; i < n; i++) {
       final rel = (i - 2).abs();
@@ -624,7 +970,7 @@ class RobotFacePainter extends CustomPainter {
       Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = 2
-        ..color = config.eyeColor.withValues(alpha: (1 - pulse) * 0.5),
+        ..color = _eye.withValues(alpha: (1 - pulse) * 0.5),
     );
   }
 
@@ -638,7 +984,10 @@ class RobotFacePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant RobotFacePainter oldDelegate) =>
-      oldDelegate.config != config || oldDelegate.emotion != emotion || oldDelegate.listening != listening;
+      oldDelegate.config != config ||
+      oldDelegate.emotion != emotion ||
+      oldDelegate.listening != listening ||
+      oldDelegate.party != party;
 }
 
 class _EyeSpec {

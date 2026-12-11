@@ -2,13 +2,20 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../services/storage_service.dart';
 import 'robot/announcements_screen.dart';
+import 'robot/birthdays_screen.dart';
 import 'robot/conversation_screen.dart';
+import 'robot/days_screen.dart';
 import 'robot/face_editor_screen.dart';
 import 'robot/features_screen.dart';
+import 'robot/games_screen.dart';
+import 'robot/interaction_screen.dart';
 import 'robot/kiosk_screen.dart';
 import 'robot/music_screen.dart';
+import 'robot/presence_screen.dart';
 import 'robot/profile_screen.dart';
 import 'robot/qa_screen.dart';
+import 'robot/schedule_link_screen.dart';
+import 'robot/stats_screen.dart';
 import 'class_management_screen.dart';
 import 'student_management_screen.dart';
 import 'schedule_management_screen.dart';
@@ -167,6 +174,42 @@ class AdminPanelScreen extends StatelessWidget {
           color: const Color(0xFFE65100),
           onTap: () => go(const AnnouncementsScreen())),
       _buildMenuCard(context,
+          icon: Icons.event_note,
+          title: 'Ders Saatlerinden Anons',
+          subtitle: 'Ders programına göre kendiliğinden çağrı',
+          color: const Color(0xFFEF6C00),
+          onTap: () => go(const ScheduleLinkScreen())),
+      _buildMenuCard(context,
+          icon: Icons.emoji_events,
+          title: 'Oyunlar',
+          subtitle: 'Bilgi yarışması, bilmece, matematik',
+          color: const Color(0xFFF9A825),
+          onTap: () => go(const GamesScreen())),
+      _buildMenuCard(context,
+          icon: Icons.celebration,
+          title: 'Özel Günler ve Tatiller',
+          subtitle: 'Bayram mesajları, anonssuz tatil günleri',
+          color: const Color(0xFFC62828),
+          onTap: () => go(const DaysScreen())),
+      _buildMenuCard(context,
+          icon: Icons.waving_hand,
+          title: 'Gelen-Giden Selamlama',
+          subtitle: 'Ön kamera ve kapı sensörü',
+          color: const Color(0xFF00838F),
+          onTap: () => go(const PresenceScreen())),
+      _buildMenuCard(context,
+          icon: Icons.touch_app,
+          title: 'Etkileşim ve Ekran',
+          subtitle: 'Dokunma, bakış, saat, altyazı, pano, gürültü',
+          color: const Color(0xFF5E35B1),
+          onTap: () => go(const InteractionScreen())),
+      _buildMenuCard(context,
+          icon: Icons.cake,
+          title: 'Doğum Günleri',
+          subtitle: 'Öğrencilerin doğum gününü kutlar',
+          color: const Color(0xFFD81B60),
+          onTap: () => go(const BirthdaysScreen())),
+      _buildMenuCard(context,
           icon: Icons.music_note,
           title: 'Müzik',
           subtitle: 'Okul şarkısı ve diğer şarkılar',
@@ -184,6 +227,12 @@ class AdminPanelScreen extends StatelessWidget {
           subtitle: 'Ekran, çalışma saatleri, sabitleme, Wi-Fi paneli',
           color: const Color(0xFF455A64),
           onTap: () => go(const KioskScreen())),
+      _buildMenuCard(context,
+          icon: Icons.insights,
+          title: 'İstatistik ve Öğrenme',
+          subtitle: 'Ne soruldu, neyi anlamadı, ona öğret',
+          color: const Color(0xFF5D4037),
+          onTap: () => go(const StatsScreen())),
       _buildMenuCard(context,
           icon: Icons.import_export,
           title: 'Profil: Yedekle / Yükle',

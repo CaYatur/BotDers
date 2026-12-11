@@ -27,6 +27,37 @@ BotDers artık bir robotun gövdesindeki tablete takılıp **robotun yüzü** ol
 - Tam ekran yüz, 12 duygu: normal, mutlu, kahkaha, sevgi, üzgün, uykulu, şaşkın, düşünen, müzik, göz kırpma, dinliyor, kafası karışık.
 - Konuşurken ağız sese göre oynar; dinlerken mikrofon seviyesi altta görünür; gözler kırpar ve etrafa bakar.
 - **Yönetim → Robot → Yüz Tasarımı** ekranında canlı önizleme ile her şey değişir: arka plan renkleri, göz şekli/boyutu/aralığı, göz bebeği, parıltı, kaşlar, yanaklar, 7 ağız stili, ışıma, tarama çizgileri ve hazır yüzler.
+- **Arka plan:** geçişli, ortadan yayılan, düz renk, renkli ışıklar veya **kendi resminiz** (karartma ayarıyla). Kenar karartma, LED ekran çizgileri, müzik çalarken renkli ışıklar.
+- **Hareketli süsler:** yıldız, baloncuk, kar, kalp, konfeti, parıltı; rengi, miktarı ve hızı ayarlanır.
+- **Aksesuarlar:** anten, fiyonk, gözlük, kulaklık, parti şapkası, taç, mezuniyet kepi. Özel günlerde ve doğum günlerinde isteğe bağlı parti şapkası ve konfeti.
+- **Yerleşim ve çerçeve:** yüzü büyütüp küçültme, sağa-sola ve yukarı-aşağı kaydırma (robot gövdesindeki ekran boşluğuna oturtmak için), ters çevirme, ekran kenarı çerçevesi.
+- **Gece görünümü:** belirlenen saatlerde koyu renkler ve kısık ışıma.
+- **Duygular:** ifade gücü (sakin ↔ abartılı), duyguya göre göz rengi (her duygu için renk seçilebilir), göz çevresi çizgisi.
+
+### Etkileşim ve ekran
+**Yönetim → Robot → Etkileşim ve Ekran**
+- Tek dokunuş, çift dokunuş ve basılı tutmaya ayrı eylem atanır: dinle, dokunma tepkisi, selam ver, şaka, bilgi, yarışma, bilmece, sayı tahmini, saati söyle, şarkı, panoyu oku.
+- Robot dokunulan yere bakar; ön kamera açıksa önündeki kişiye bakar (yön tersse ayardan çevrilir). Boştayken ara sıra göz kırpar, gülümser, düşünür.
+- Saatin yeri, boyu ve tarih; altyazının yeri, boyu, rengi ve arka şeridi.
+- **Ekran panosu:** robot konuşmuyorken altta sırayla duyuru yazıları; istenirse boştayken sesli de okur.
+- **Gürültü uyarısı:** sınıf uzun süre çok gürültülüyse nazikçe uyarır. Mikrofon yalnızca robot dinlerken ölçer, bu yüzden "Sürekli dinleme" açık olmalıdır. Ses kaydedilmez.
+
+### Oyunlar ve eğlence
+**Yönetim → Robot → Oyunlar**: bilgi yarışması, bilmeceler, kendiliğinden üretilen matematik soruları ve **sayı tahmin oyunu** ("sayı tut", robot "daha büyük / daha küçük" der). Sorular düzenlenebilir; hazır 20 soru gelir. "Bana bir bilgi söyle" ile günün bilgisi, "5 dakika sayaç kur" ile ekranda geri sayım, soru-cevapta **geri sayım** eylemiyle "karneye kaç gün kaldı" gibi sorular.
+
+### Özel günler, tatiller ve doğum günleri
+- **Özel günler:** 23 Nisan, 29 Ekim, Öğretmenler Günü gibi günlerde selamda veya belirli saatte mesaj. Tatil günlerinde duyuru yapılmaz.
+- **Doğum günleri:** ad ve gün girilir; robot o gün ilk selamda ya da seçilen saatte kutlar (aynı gün birden fazla kişi varsa birlikte).
+
+### Gelen-giden selamlama (ön kamera ve kapı sensörü)
+- **Ön kamera:** tabletin ön kamerası yüz görünce selam verir. Sabah aralığında "Hoş geldin", akşam aralığında "Güle güle" der; saat aralıkları ve cümleler düzenlenir. **Görüntü kaydedilmez ve hiçbir yere gönderilmez**; yüz algılama cihazın içinde yapılır. Robot konuşurken veya uykudayken kamera durur. Kamera tablete göre ters algılıyorsa ayardan döndürme seçilir.
+- **Kapı sensörü (isteğe bağlı):** ESP32 ve PIR sensörüyle kapıdan geçenleri algılar. İki sensörle geliş-gidiş yönünü anlar. Örnek kod: [`docs/esp32_pir_sensor.ino`](docs/esp32_pir_sensor.ino). Sensör adresi ve anahtarı Gelen-Giden Selamlama ekranında yazar. Sensör, yönetim şifresini bilmez; yalnızca kendi anahtarıyla haber verir. Uzaktan panel kapalıyken de sensör adresi çalışır.
+
+### Ders saatlerinden duyuru
+Ders programındaki derslerin başlangıcından birkaç dakika önce otomatik "derse geçelim" duyurusu (istenirse şarkıyla) ve teneffüs duyurusu üretir. Belirli sınıflar seçilebilir. Elle yazılan duyurularla birlikte çalışır.
+
+### İstatistik ve öğrenme
+Bugün ve son 7 günde kaç kez selam verildiği, kaç soru sorulduğu, en çok sorulan sorular ve **robotun anlayamadığı sorular**. Anlayamadığı bir soruya dokunup cevap yazarak soru-cevap bankasına eklenir.
 
 ### Açılıp kapatılabilen özellikler
 **Yönetim → Robot → Özellikler**: ders programı soruları, soru-cevap, sürekli dinleme, isimle uyandırma ("İzcan …"), anlamayınca cevap verme, zamanlı duyurular, müzik, açılış selamı, boşta kendiliğinden konuşma, mesai dışı uyku, altyazı, dokununca dinleme, saat, uzaktan yönetim paneli.
@@ -41,9 +72,9 @@ Saat, günler, metin, tekrar sayısı, tekrarlar arası bekleme ve isteğe bağl
 Sorular birebir yazılmak zorunda değildir: Türkçe harf farkları, ek değişiklikleri ve küçük ses tanıma hataları tolere edilir. Her kayda birden fazla soru ve cevap (rastgele seçilir), yüz ifadesi ve eylem (saat/tarih/gün söyle, şaka, şarkı çal, müziği durdur, uyu, uyan) bağlanabilir. Ekrandaki test kutusu, yazılan cümlenin hangi kayda ne puanla eşleştiğini gösterir.
 
 ### Profil içe / dışa aktarma
-**Yönetim → Robot → Profil**: tüm robot ayarları tek `.json` dosyası, şarkılarla birlikte `.zip` olarak dışa aktarılır; başka bir tablete içe aktarılır. İstenirse okul verileri (sınıf, öğrenci, ders programı) de dahil edilir veya içe aktarırken mevcut okul verisi korunur.
+**Yönetim → Robot → Profil**: tüm robot ayarları tek `.json` dosyası, şarkılarla ve arka plan resmiyle birlikte `.zip` olarak dışa aktarılır; başka bir tablete içe aktarılır. İstenirse okul verileri (sınıf, öğrenci, ders programı) de dahil edilir veya içe aktarırken mevcut okul verisi korunur.
 
-**İZCAN profili:** `profiles/izcan_profil.json` dosyasını içe aktarın, sonra Müzik ekranından "İz Akademi Şarkısı" kaydına şarkı dosyasını yükleyin.
+**İZCAN profili:** `profiles/izcan_profil.json` dosyasını içe aktarın, sonra Müzik ekranından "İz Akademi Şarkısı" kaydına şarkı dosyasını yükleyin. Bu profilde ön kamerayla gelen-giden selamlaması açıktır; tablet ilk seferde kamera izni sorar.
 
 ### Tablet / kiosk
 - Yatay ekran kilidi, tam ekran (sistem çubukları gizli), ekran hep açık, uykuda ekranı karartma.
@@ -52,7 +83,7 @@ Sorular birebir yazılmak zorunda değildir: Türkçe harf farkları, ek değiş
 - **Gizli köşeler:** sol üst köşeye 3 saniye basılı tutun → yönetim paneli; sağ üst köşeye basılı tutun → yazarak konuşma kutusu.
 
 ### Uzaktan yönetim paneli (yerel ağ)
-Aynı Wi‑Fi'daki bir telefon veya bilgisayardan tarayıcıyla açılır (adres Kiosk ekranında yazar, varsayılan port 8080). Robota söyletme, soru sorma, şarkı çalma/durdurma, yüz ifadesi, uyutma, anonsu hemen çalma, profili düzenleme, içe/dışa aktarma ve şarkı yükleme yapılabilir. Yönetici şifresi ile korunur; **şifre 1234 iken panel açılmaz**, önce şifreyi değiştirin.
+Aynı Wi‑Fi'daki bir telefon veya bilgisayardan tarayıcıyla açılır (adres Kiosk ekranında yazar, varsayılan port 8080). Robota söyletme, soru sorma, şarkı çalma/durdurma, yüz ifadesi, uyutma, anonsu hemen çalma, oyun başlatma, sayaç kurma, özellikleri açıp kapatma, istatistik ve anlaşılamayan sorulara cevap ekleme, profili düzenleme, içe/dışa aktarma ve şarkı yükleme yapılabilir. Yönetici şifresi ile korunur; **şifre 1234 iken panel açılmaz**, önce şifreyi değiştirin.
 
 ---
 
@@ -236,6 +267,7 @@ BotDers/
 - Hiçbir mikrofon kaydı veya kullanıcı verisi internete iletilmez veya buluta kaydedilmez.
 - Tüm veritabanı cihazın yerel depolama alanında (`Documents/BotDers`) tutulur.
 - Yönetim paneli parola doğrulaması ile korunmaktadır.
+- Ön kamera kullanılıyorsa görüntüler yalnızca yüz var mı diye cihazın içinde incelenir; kaydedilmez, gönderilmez. Kamera özelliği varsayılan olarak kapalıdır.
 
 ---
 

@@ -39,6 +39,34 @@ const String remotePanelHtml = r'''<!doctype html>
     <div id="emotions"></div>
   </section>
   <section>
+    <h2>Hazır cümleler</h2>
+    <div id="quick"></div>
+    <div class="mut">Listeyi tablette Yönetim → Robot → Konuşma ekranından düzenleyin.</div>
+  </section>
+  <section>
+    <h2>Oyun ve sayaç</h2>
+    <div class="kv" id="gameinfo"></div>
+    <button onclick="post('/api/game',{type:'quiz'})">Bilgi yarışması</button><button onclick="post('/api/game',{type:'riddle'})">Bilmece</button><button onclick="post('/api/game',{type:'math'})">Matematik</button><button onclick="post('/api/game',{type:'guess'})">Sayı tahmini</button><button class="sec" onclick="post('/api/game',{type:'fact'})">Günün bilgisi</button><button class="sec" onclick="post('/api/game',{type:'notices'})">Panoyu oku</button>
+    <div class="row"><input id="tmin" type="number" min="1" max="180" value="5"><button onclick="post('/api/timer',{minutes:+$('tmin').value})">Sayaç kur (dk)</button><button class="bad" onclick="post('/api/timer',{cancel:true})">İptal</button></div>
+  </section>
+  <section>
+    <h2>Gelen-giden selamlama</h2>
+    <div class="kv" id="presence"></div>
+    <button onclick="post('/api/presence',{mode:'arrive'})">Hoş geldin de</button><button onclick="post('/api/presence',{mode:'depart'})">Güle güle de</button><button class="sec" onclick="post('/api/presence',{mode:'generic'})">Merhaba de</button>
+    <div class="mut" id="sensorurl"></div>
+  </section>
+  <section>
+    <h2>Özellikler</h2>
+    <div class="list" id="features"></div>
+  </section>
+  <section style="grid-column:1/-1">
+    <h2>Anlamadığı cümleler</h2>
+    <div class="mut">Robotun cevap veremediği cümleler. Bir cevap yazıp "Öğret" derseniz soru-cevaba eklenir.</div>
+    <div class="kv" id="statline"></div>
+    <button class="sec" onclick="loadStats()">Listeyi yenile</button>
+    <div class="list" id="unknown"></div>
+  </section>
+  <section>
     <h2>Müzik</h2>
     <div class="list" id="songs"></div>
     <button class="bad" onclick="post('/api/music/stop')">Müziği durdur</button>
@@ -79,8 +107,23 @@ async function refresh(){
     $('status').innerHTML='<b>Son duyduğu:</b> '+esc(s.lastHeard||'-')+'<br><b>Eşleşme:</b> '+esc(s.lastMatch||'-')+'<br><b>Son cevabı:</b> '+esc(s.lastBotMessage||'-')+'<br><b>Sıradaki duyuru:</b> '+esc(s.next||'yok');
     $('songs').innerHTML=s.songs.map(x=>'<div><span>'+esc(x.name)+(x.ready?'':' <span class=mut>(dosya yok)</span>')+'</span><span><button '+(x.ready?'':'disabled')+' onclick="post(\'/api/music/play\',{songId:\''+x.id+'\'})">Çal</button><button class="sec" onclick="uploadSong(\''+x.id+'\')">Dosya</button></span></div>').join('')||'<span class=mut>Şarkı yok</span>';
     $('anns').innerHTML=s.announcements.map(a=>'<div><span>'+esc(a.time)+' · '+esc(a.label)+' <span class=mut>'+esc(a.days)+(a.enabled?'':' · kapalı')+'</span></span><button class="sec" onclick="post(\'/api/announce/'+a.id+'\')">Şimdi çal</button></div>').join('')||'<span class=mut>Duyuru yok</span>';
+    $('quick').innerHTML=(s.quickPhrases||[]).map((q,i)=>'<button class="sec" data-q="'+i+'">'+esc(q)+'</button>').join('')||'<span class=mut>Hazır cümle yok</span>';
+    document.querySelectorAll('#quick button').forEach(b=>b.onclick=()=>post('/api/say',{text:s.quickPhrases[+b.dataset.q]}));
+    $('gameinfo').innerHTML='<b>Oyun:</b> '+esc(s.game||'yok')+'<br><b>Sayaç:</b> '+(s.timer==null?'yok':(Math.floor(s.timer/60)+' dk '+(s.timer%60)+' sn'))+'<br><b>Bugün:</b> '+(s.holiday?'tatil (duyuru yok)':'normal gün')+(s.specialToday&&s.specialToday.length?' · '+esc(s.specialToday.join(' / ')):'');
+    if(s.presence){$('presence').innerHTML='<b>Kamera:</b> '+esc(s.presence.status)+(s.presence.face?' · yüz görüyor':'')+'<br><b>Son:</b> '+esc(s.presence.last||'-')+'<br><b>Bugün selamlanan:</b> '+s.presence.today}
+    $('sensorurl').innerHTML='Sensör adresi: <code>'+esc(location.origin+'/api/presence?key='+s.sensorKey+'&sensor=a')+'</code> (sensor = a, b veya motion)';
+    $('features').innerHTML=Object.keys(s.features).map(k=>'<div><span>'+esc(s.featureTitles[k])+'</span><input type="checkbox" style="width:auto" '+(s.features[k]?'checked':'')+' onchange="post(\'/api/feature\',{key:\''+k+'\',on:this.checked})"></div>').join('');
     if(!built){built=true;$('emotions').innerHTML=s.emotions.map(e=>'<button class="sec" onclick="post(\'/api/emotion\',{emotion:\''+e+'\'})">'+e+'</button>').join('')}
   }catch(e){$('state').textContent='Bağlantı yok'}
+}
+async function loadStats(){
+  try{const st=await (await fetch('/api/stats')).json();
+    const t=st.today||{},w=st.week||{};
+    $('statline').innerHTML='<b>Bugün:</b> '+(t.heard||0)+' cümle duydu, '+(t.answered||0)+' cevap, '+(t.unknown||0)+' anlamadı, '+(t.quiz||0)+' oyun, '+((t.arrive||0)+(t.depart||0)+(t.visitor||0))+' selam<br><b>Son 7 gün:</b> '+(w.heard||0)+' cümle, '+(w.answered||0)+' cevap'+(st.top&&st.top.length?'<br><b>En çok sorulan:</b> '+st.top.slice(0,5).map(x=>esc(x.question)+' ('+x.count+')').join(', '):'');
+    $('unknown').innerHTML=(st.unknown||[]).map((u,i)=>'<div><span style="flex:1">'+esc(u.text)+' <span class=mut>×'+u.count+'</span></span><input id="ua'+i+'" placeholder="Cevap" style="flex:1;margin:0 6px"><button data-i="'+i+'" class="teach">Öğret</button><button class="sec dis" data-i="'+i+'">Sil</button></div>').join('')||'<span class=mut>Liste boş</span>';
+    document.querySelectorAll('#unknown .teach').forEach(b=>b.onclick=async()=>{const i=+b.dataset.i;const a=$('ua'+i).value.trim();if(!a){toast('Önce cevap yazın',true);return}await post('/api/unknown/add',{text:st.unknown[i].text,answer:a});loadStats()});
+    document.querySelectorAll('#unknown .dis').forEach(b=>b.onclick=async()=>{await post('/api/unknown/dismiss',{text:st.unknown[+b.dataset.i].text});loadStats()});
+  }catch(e){}
 }
 function sayIt(){const t=$('say').value.trim();if(t){post('/api/say',{text:t});$('say').value=''}}
 function askIt(){const t=$('ask').value.trim();if(t){post('/api/ask',{text:t});$('ask').value=''}}
@@ -101,7 +144,7 @@ async function saveJson(){
 }
 $('say').addEventListener('keydown',e=>{if(e.key==='Enter')sayIt()});
 $('ask').addEventListener('keydown',e=>{if(e.key==='Enter')askIt()});
-refresh();loadJson();setInterval(refresh,3000);
+refresh();loadJson();loadStats();setInterval(refresh,3000);
 </script>
 </body>
 </html>
