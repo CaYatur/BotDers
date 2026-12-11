@@ -151,7 +151,7 @@ class ModelService extends ChangeNotifier {
     SttModelOption(
       id: 'whisper-small',
       name: 'Whisper Small',
-      description: 'En iyi Türkçe anlama (~540 MB)',
+      description: 'En iyi Türkçe anlama, biraz daha yavaş (~540 MB)',
       files: {
         'small-encoder.int8.onnx': 'https://huggingface.co/csukuangfj/sherpa-onnx-whisper-small/resolve/main/small-encoder.int8.onnx',
         'small-decoder.int8.onnx': 'https://huggingface.co/csukuangfj/sherpa-onnx-whisper-small/resolve/main/small-decoder.int8.onnx',
@@ -167,9 +167,16 @@ class ModelService extends ChangeNotifier {
   String _modelsPath = '';
   String get modelsPath => _modelsPath;
 
+  /// Kurulumda önerilen (en iyi) modeller.
+  static const String recommendedTtsId = 'tr_TR-dfki-medium';
+  static const String recommendedSttId = 'whisper-small';
+
   // Active model IDs
-  String _activeTtsId = 'tr_TR-dfki-medium';
-  String _activeSttId = 'whisper-base';
+  String _activeTtsId = recommendedTtsId;
+  String _activeSttId = recommendedSttId;
+
+  /// Seçim değişince çağrılır (seçimi kalıcı kaydetmek için).
+  void Function(String ttsId, String sttId)? onSelectionChanged;
 
   String get activeTtsId => _activeTtsId;
   String get activeSttId => _activeSttId;
@@ -204,13 +211,54 @@ class ModelService extends ChangeNotifier {
   }
 
   void setActiveTts(String id) {
+    if (!availableTtsModels.any((m) => m.id == id)) return;
     _activeTtsId = id;
+    onSelectionChanged?.call(_activeTtsId, _activeSttId);
     notifyListeners();
   }
 
   void setActiveStt(String id) {
+    if (!availableSttModels.any((m) => m.id == id)) return;
     _activeSttId = id;
+    onSelectionChanged?.call(_activeTtsId, _activeSttId);
     notifyListeners();
+  }
+
+  /// Kaydedilmiş seçimi geri yükler. Seçili model silinmiş ya da hiç indirilmemişse
+  /// indirilmiş olanlardan en iyisini kendiliğinden etkinleştirir; böylece model yüklüyken
+  /// uygulama sessiz kalmaz ve kurulum ekranı boşuna açılmaz.
+  void restoreSelection({String? ttsId, String? sttId}) {
+    if (ttsId != null && availableTtsModels.any((m) => m.id == ttsId)) _activeTtsId = ttsId;
+    if (sttId != null && availableSttModels.any((m) => m.id == sttId)) _activeSttId = sttId;
+    final before = '$_activeTtsId|$_activeSttId';
+    _activeTtsId = pickUsableId(
+      current: _activeTtsId,
+      recommended: recommendedTtsId,
+      preference: const ['tr_TR-dfki-medium', 'tr_TR-fettah-medium', 'tr_TR-fahrettin-medium', 'tr_TR-robotik'],
+      isDownloaded: (id) => isTtsModelDownloaded(availableTtsModels.firstWhere((m) => m.id == id)),
+    );
+    _activeSttId = pickUsableId(
+      current: _activeSttId,
+      recommended: recommendedSttId,
+      preference: const ['whisper-small', 'whisper-base', 'whisper-tiny'],
+      isDownloaded: (id) => isSttModelDownloaded(availableSttModels.firstWhere((m) => m.id == id)),
+    );
+    if ('$_activeTtsId|$_activeSttId' != before) onSelectionChanged?.call(_activeTtsId, _activeSttId);
+  }
+
+  /// Seçili model indirilmişse onu, değilse tercih sırasındaki ilk indirilmiş modeli,
+  /// hiçbiri yoksa önerilen modeli (kurulumda indirilecek olanı) döndürür.
+  static String pickUsableId({
+    required String current,
+    required String recommended,
+    required List<String> preference,
+    required bool Function(String id) isDownloaded,
+  }) {
+    if (isDownloaded(current)) return current;
+    for (final id in preference) {
+      if (isDownloaded(id)) return id;
+    }
+    return recommended;
   }
 
   bool isTtsModelDownloaded(TtsVoiceModel model) {
@@ -259,6 +307,7 @@ class ModelService extends ChangeNotifier {
         await _downloadSttModel(activeSttModel);
       }
 
+      onSelectionChanged?.call(_activeTtsId, _activeSttId);
       _statusMessage = 'Tüm modeller hazır!';
       _isDownloading = false;
       _currentProgress = null;
@@ -280,6 +329,7 @@ class ModelService extends ChangeNotifier {
     try {
       await Directory(_modelsPath).create(recursive: true);
       await _downloadAndExtractTts(model);
+      setActiveTts(model.id); // indirilen ses kendiliğinden etkin olur
       _statusMessage = '${model.name} hazır!';
       _isDownloading = false;
       _currentProgress = null;
@@ -300,6 +350,7 @@ class ModelService extends ChangeNotifier {
     try {
       await Directory(_modelsPath).create(recursive: true);
       await _downloadSttModel(model);
+      setActiveStt(model.id); // indirilen ses tanıma kendiliğinden etkin olur
       _statusMessage = '${model.name} hazır!';
       _isDownloading = false;
       _currentProgress = null;

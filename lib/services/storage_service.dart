@@ -304,6 +304,14 @@ class StorageService extends ChangeNotifier {
   String get selectedVoiceModel => _lessonTimes.get('selectedVoiceModel', defaultValue: 'tr_TR-dfki-medium') as String;
   Future<void> setSelectedVoiceModel(String model) async { await _lessonTimes.put('selectedVoiceModel', model); notifyListeners(); }
 
+  /// Kaydedilmiş model seçimi (yoksa null: ilk kurulum).
+  String? get savedTtsModel => _lessonTimes.get('activeTtsModel') as String?;
+  String? get savedSttModel => _lessonTimes.get('activeSttModel') as String?;
+  Future<void> saveModelSelection(String ttsId, String sttId) async {
+    await _lessonTimes.put('activeTtsModel', ttsId);
+    await _lessonTimes.put('activeSttModel', sttId);
+  }
+
   // Mascot display preferences
   bool get mascotHeadOnly => _lessonTimes.get('mascotHeadOnly', defaultValue: false) as bool;
   Future<void> setMascotHeadOnly(bool value) async { await _lessonTimes.put('mascotHeadOnly', value); notifyListeners(); }

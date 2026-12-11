@@ -47,6 +47,9 @@ void main() async {
 
   final modelService = ModelService();
   await modelService.init();
+  modelService.onSelectionChanged = (tts, stt) => storageService.saveModelSelection(tts, stt);
+  modelService.restoreSelection(
+      ttsId: storageService.savedTtsModel, sttId: storageService.savedSttModel);
 
   final voiceService = VoiceService(modelService);
   voiceService.ttsSpeed = storageService.ttsSpeed;
@@ -178,10 +181,14 @@ class _SetupWrapper extends StatefulWidget {
 }
 
 class _SetupWrapperState extends State<_SetupWrapper> {
+  bool _leaving = false;
+
   @override
   Widget build(BuildContext context) {
     return ModelSetupScreen(
       onComplete: () async {
+        if (_leaving) return;
+        _leaving = true;
         final voiceService = context.read<VoiceService>();
         final navigator = Navigator.of(context);
         await voiceService.reinitialize();

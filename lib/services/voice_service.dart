@@ -8,6 +8,7 @@ import 'package:sherpa_onnx/sherpa_onnx.dart' as sherpa;
 import 'package:path_provider/path_provider.dart';
 import 'model_service.dart';
 import 'sherpa_worker.dart';
+import 'wav_encoder.dart';
 
 /// idle: boşta, listening: dinliyor, thinking: duyduğunu yazıya çeviriyor, speaking: konuşuyor
 enum VoiceState { idle, listening, thinking, speaking }
@@ -178,6 +179,14 @@ class VoiceService extends ChangeNotifier {
   Future<void> _initSherpa() async {
     final paths = _paths();
 
+    // Ana iş parçacığında da yerel kütüphaneyi hazırla; yoksa sherpa'nın yardımcı işlevleri
+    // ("Please initialize sherpa-onnx first") hata verir.
+    try {
+      sherpa.initBindings();
+    } catch (e) {
+      debugPrint('sherpa_onnx bindings init (may already be done): $e');
+    }
+
     // Önce modelleri arka plandaki işçide açmayı dene (yüz animasyonu donmasın diye).
     if (!kIsWeb) {
       _worker = await SherpaWorker.start(paths);
@@ -189,11 +198,6 @@ class VoiceService extends ChangeNotifier {
     }
 
     // Olmazsa eski yöntem: ana iş parçacığında.
-    try {
-      sherpa.initBindings();
-    } catch (e) {
-      debugPrint('sherpa_onnx bindings init (may already be done): $e');
-    }
     if (paths.withTts) {
       try {
         _sherpaTts = paths.createTts();
@@ -524,7 +528,9 @@ class VoiceService extends ChangeNotifier {
       _mouthEnvelope = _buildEnvelope(samples, audio.sampleRate);
 
       final wavPath = '$_tempDir${Platform.pathSeparator}tts_output_${myTurn % 2}.wav';
-      sherpa.writeWave(filename: wavPath, samples: samples, sampleRate: audio.sampleRate);
+      // Ses arka plandaki işçide üretilir; ana iş parçacığında sherpa başlatılmamış olabilir.
+      // Bu yüzden WAV dosyasını yerel kütüphaneye gerek duymadan yazıyoruz.
+      await File(wavPath).writeAsBytes(encodeWav(samples, audio.sampleRate), flush: true);
 
       await _audioPlayer.setVolume(_speechVolume);
       await _audioPlayer.play(DeviceFileSource(wavPath));
