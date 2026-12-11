@@ -85,6 +85,9 @@ Sorular birebir yazılmak zorunda değildir: Türkçe harf farkları, ek değiş
 ### Uzaktan yönetim paneli (yerel ağ)
 Aynı Wi‑Fi'daki bir telefon veya bilgisayardan tarayıcıyla açılır (adres Kiosk ekranında yazar, varsayılan port 8080). Robota söyletme, soru sorma, şarkı çalma/durdurma, yüz ifadesi, uyutma, anonsu hemen çalma, oyun başlatma, sayaç kurma, özellikleri açıp kapatma, istatistik ve anlaşılamayan sorulara cevap ekleme, profili düzenleme, içe/dışa aktarma ve şarkı yükleme yapılabilir. Yönetici şifresi ile korunur; **şifre 1234 iken panel açılmaz**, önce şifreyi değiştirin.
 
+### Sürüm paketleri (GitHub Actions)
+**Actions → "Sürüm paketlerini derle" → Run workflow** ile sürüm numarası girilir (ör. `1.0.1`). Android APK ve Windows x64 zip derlenir, `docs/release-notes/v<sürüm>.md` notlarıyla **taslak** sürüm oluşturulur; Releases sayfasından gözden geçirip yayınlarsınız. Tabletlerin eski sürümün üstüne güncellenebilmesi için APK'nın hep aynı anahtarla imzalanması gerekir: imza anahtarını depo ayarlarında `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` gizli bilgileri olarak ekleyin (ayrıntı iş dosyasının başında).
+
 ---
 
 ## 🌟 Öne Çıkan Özellikler
