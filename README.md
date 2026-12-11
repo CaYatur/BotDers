@@ -19,6 +19,43 @@ Cihaz üzerinde yerel olarak koşan konuşma tanıma (STT) ve Türkçe ses sente
 
 ---
 
+## 🦾 Robot Modu (Tablet Yüzü) — Yeni
+
+BotDers artık bir robotun gövdesindeki tablete takılıp **robotun yüzü** olarak çalışabilir. Varsayılan görünüm tam ekran, ayarlanabilir bir robot yüzüdür; eski maskotlar ve klasik ekran ayarlardan seçilebilir. Uygulama geneldir: bir robota ait isim, cümleler, anonslar ve şarkılar tek bir **profil dosyası** ile içeri aktarılır.
+
+### Robot yüzü
+- Tam ekran yüz, 12 duygu: normal, mutlu, kahkaha, sevgi, üzgün, uykulu, şaşkın, düşünen, müzik, göz kırpma, dinliyor, kafası karışık.
+- Konuşurken ağız sese göre oynar; dinlerken mikrofon seviyesi altta görünür; gözler kırpar ve etrafa bakar.
+- **Yönetim → Robot → Yüz Tasarımı** ekranında canlı önizleme ile her şey değişir: arka plan renkleri, göz şekli/boyutu/aralığı, göz bebeği, parıltı, kaşlar, yanaklar, 7 ağız stili, ışıma, tarama çizgileri ve hazır yüzler.
+
+### Açılıp kapatılabilen özellikler
+**Yönetim → Robot → Özellikler**: ders programı soruları, soru-cevap, sürekli dinleme, isimle uyandırma ("İzcan …"), anlamayınca cevap verme, zamanlı duyurular, müzik, açılış selamı, boşta kendiliğinden konuşma, mesai dışı uyku, altyazı, dokununca dinleme, saat, uzaktan yönetim paneli.
+
+### Zamanlı duyurular
+Saat, günler, metin, tekrar sayısı, tekrarlar arası bekleme ve isteğe bağlı şarkı ayarlanır (sadece konuşma / sadece şarkı / ikisi). Birden fazla saate aynı anonsu tek seferde eklemek ve "Şimdi dene" ile denemek mümkündür. Metinlerde `{ad}`, `{saat}`, `{gün}`, `{tarih}`, `{selam}` kullanılabilir.
+
+### Müzik
+**Yönetim → Robot → Müzik** ekranından şarkı dosyası yüklenir. Şarkı çalarken robot dinlemeyi durdurur. Çocuklar "şarkı söyle" dediğinde veya bir anonsa bağlandığında çalar; yüze dokununca durur.
+
+### Soru-cevap bankası
+Sorular birebir yazılmak zorunda değildir: Türkçe harf farkları, ek değişiklikleri ve küçük ses tanıma hataları tolere edilir. Her kayda birden fazla soru ve cevap (rastgele seçilir), yüz ifadesi ve eylem (saat/tarih/gün söyle, şaka, şarkı çal, müziği durdur, uyu, uyan) bağlanabilir. Ekrandaki test kutusu, yazılan cümlenin hangi kayda ne puanla eşleştiğini gösterir.
+
+### Profil içe / dışa aktarma
+**Yönetim → Robot → Profil**: tüm robot ayarları tek `.json` dosyası, şarkılarla birlikte `.zip` olarak dışa aktarılır; başka bir tablete içe aktarılır. İstenirse okul verileri (sınıf, öğrenci, ders programı) de dahil edilir veya içe aktarırken mevcut okul verisi korunur.
+
+**İZCAN profili:** `profiles/izcan_profil.json` dosyasını içe aktarın, sonra Müzik ekranından "İz Akademi Şarkısı" kaydına şarkı dosyasını yükleyin.
+
+### Tablet / kiosk
+- Yatay ekran kilidi, tam ekran (sistem çubukları gizli), ekran hep açık, uykuda ekranı karartma.
+- Mesai saatleri: dışında robot uyur (ekran kararır); yüze dokununca birkaç dakikalığına uyanır. "Uyu" denince de uyur, dokununca uyanır.
+- Android: uygulamaya sabitleme (çocuklar çıkamaz) ve "ana ekran uygulaması yap" (tablet açılınca robot yüzü gelir).
+- **Gizli köşeler:** sol üst köşeye 3 saniye basılı tutun → yönetim paneli; sağ üst köşeye basılı tutun → yazarak konuşma kutusu.
+
+### Uzaktan yönetim paneli (yerel ağ)
+Aynı Wi‑Fi'daki bir telefon veya bilgisayardan tarayıcıyla açılır (adres Kiosk ekranında yazar, varsayılan port 8080). Robota söyletme, soru sorma, şarkı çalma/durdurma, yüz ifadesi, uyutma, anonsu hemen çalma, profili düzenleme, içe/dışa aktarma ve şarkı yükleme yapılabilir. Yönetici şifresi ile korunur; **şifre 1234 iken panel açılmaz**, önce şifreyi değiştirin.
+
+---
+
 ## 🌟 Öne Çıkan Özellikler
 
 ### 🎙️ 1. Tamamen Çevrimdışı Türkçe Ses Tanıma (STT)
@@ -62,7 +99,7 @@ Cihaz üzerinde yerel olarak koşan konuşma tanıma (STT) ve Türkçe ses sente
 - **Eğlenceli Sohbet:** Günaydın, iyi günler selamlama, hal hatır sorma, fıkralar ve okul şakaları.
 
 ### ⚙️ 6. Yönetici Paneli & Kişiselleştirme
-- Şifre korumalı güvenli yönetici paneli (Varsayılan şifre: `1234`).
+- Şifre korumalı güvenli yönetici paneli (Varsayılan şifre: `1234`; panel ilk açılışta değiştirmenizi önerir).
 - Canlı tema seçenekleri (Lacivert, Siyah, Koyu Mavi, Koyu Yeşil, Koyu Kırmızı, Koyu Mor veya Özel Renk Paleti).
 - Sohbet balonunun yerleşimi (Üst, Orta, Alt, Gizli, Kompakt) ve metin boyutu.
 - Masaüstü için tam ekran (kiosk / akıllı tahta) modu.

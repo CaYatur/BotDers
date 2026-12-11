@@ -426,6 +426,136 @@ class StorageService extends ChangeNotifier {
     }
   }
 
+  // ========== Okul verisi dışa/içe aktarma ==========
+  /// Sınıflar, öğrenciler, ders programı, ders saatleri ve ders kategorilerini düz JSON olarak verir.
+  Map<String, dynamic> exportSchoolData() {
+    final lessonTimeData = <String, dynamic>{};
+    for (final key in _lessonTimes.keys) {
+      final k = key.toString();
+      if (k == 'default' || k == 'activeDays' || k.startsWith('day_') ||
+          const ['lessonDuration', 'breakDuration', 'lunchAfterLesson', 'lunchDuration'].contains(k)) {
+        lessonTimeData[k] = _lessonTimes.get(key);
+      }
+    }
+    final subjectData = <String, dynamic>{};
+    for (final key in _subjects.keys) {
+      subjectData[key.toString()] = _subjects.get(key);
+    }
+    return {
+      'classes': _classes.values.map((c) => {'id': c.id, 'name': c.name}).toList(),
+      'students': _students.values
+          .map((s) => {'id': s.id, 'firstName': s.firstName, 'lastName': s.lastName, 'classId': s.classId})
+          .toList(),
+      'schedules': _schedules.values
+          .map((e) => {
+                'id': e.id,
+                'classId': e.classId,
+                'dayOfWeek': e.dayOfWeek,
+                'startTime': e.startTime,
+                'endTime': e.endTime,
+                'subject': e.subject,
+                'orderIndex': e.orderIndex,
+              })
+          .toList(),
+      'lessonTimes': lessonTimeData,
+      'subjects': subjectData,
+    };
+  }
+
+  /// [exportSchoolData] çıktısını geri yükler. Mevcut okul verisinin yerine geçer.
+  Future<void> importSchoolData(Map<String, dynamic> data) async {
+    List<Map<String, dynamic>> list(String key) {
+      final v = data[key];
+      if (v is! List) return [];
+      return v.whereType<Map>().map((m) => Map<String, dynamic>.from(m)).toList();
+    }
+
+    await _classes.clear();
+    for (final c in list('classes')) {
+      final cls = SchoolClass(id: '${c['id']}', name: '${c['name'] ?? ''}');
+      await _classes.put(cls.id, cls);
+    }
+    await _students.clear();
+    for (final s in list('students')) {
+      final st = Student(
+        id: '${s['id']}',
+        firstName: '${s['firstName'] ?? ''}',
+        lastName: '${s['lastName'] ?? ''}',
+        classId: '${s['classId'] ?? ''}',
+      );
+      await _students.put(st.id, st);
+    }
+    await _schedules.clear();
+    for (final e in list('schedules')) {
+      final entry = ScheduleEntry(
+        id: '${e['id']}',
+        classId: '${e['classId'] ?? ''}',
+        dayOfWeek: (e['dayOfWeek'] as num?)?.toInt() ?? 1,
+        startTime: '${e['startTime'] ?? '08:30'}',
+        endTime: '${e['endTime'] ?? '09:10'}',
+        subject: '${e['subject'] ?? ''}',
+        orderIndex: (e['orderIndex'] as num?)?.toInt() ?? 0,
+      );
+      await _schedules.put(entry.id, entry);
+    }
+    final lt = data['lessonTimes'];
+    if (lt is Map) {
+      for (final entry in lt.entries) {
+        final v = entry.value;
+        if (v is List) {
+          await _lessonTimes.put(entry.key.toString(),
+              v.every((x) => x is num) ? v.map((x) => (x as num).toInt()).toList() : v.map((x) => '$x').toList());
+        } else if (v != null) {
+          await _lessonTimes.put(entry.key.toString(), v);
+        }
+      }
+    }
+    final subj = data['subjects'];
+    if (subj is Map) {
+      await _subjects.clear();
+      for (final entry in subj.entries) {
+        final v = entry.value;
+        await _subjects.put(entry.key.toString(), v is List ? v.map((x) => '$x').toList() : v);
+      }
+    }
+    notifyListeners();
+  }
+
+  /// Görünüm tercihleri (tema, maskot, sohbet balonu...) dışa aktarma için.
+  static const _displayKeys = [
+    'selectedMascot', 'mascotHeadOnly', 'mascotSize', 'chatDisplayMode', 'chatPosition',
+    'chatTextSize', 'showStatusText', 'themeMode', 'customBgColor1', 'customBgColor2',
+    'customBgColor3', 'ttsSpeed',
+  ];
+
+  Map<String, dynamic> exportDisplayPrefs() {
+    final m = <String, dynamic>{};
+    for (final k in _displayKeys) {
+      if (_lessonTimes.containsKey(k)) m[k] = _lessonTimes.get(k);
+    }
+    return m;
+  }
+
+  Future<void> importDisplayPrefs(Map<String, dynamic> m) async {
+    for (final k in _displayKeys) {
+      final v = m[k];
+      if (v is String || v is bool || v is int || v is double) {
+        await _lessonTimes.put(k, v);
+      }
+    }
+    notifyListeners();
+  }
+
+  // Konuşma hızı (eskiden sadece bellekte tutuluyordu, yeniden başlatınca sıfırlanıyordu)
+  double get ttsSpeed => (_lessonTimes.get('ttsSpeed', defaultValue: 0.9) as num).toDouble();
+  Future<void> setTtsSpeed(double v) async { await _lessonTimes.put('ttsSpeed', v); }
+
+  // İlk girişte varsayılan şifre değiştirme hatırlatması
+  bool get isDefaultPassword => settings.adminPassword == '1234';
+
+  /// Genel amaçlı ayrı bir kutu (profil gibi JSON veriler için).
+  Future<Box> openRawBox(String name) => _openBoxSafe(name);
+
   // ========== Helpers ==========
   String _normalize(String input) {
     return input

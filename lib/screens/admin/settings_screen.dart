@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:window_manager/window_manager.dart';
 import '../../services/storage_service.dart';
+import '../../services/profile_service.dart';
 import '../../services/model_service.dart';
 import '../../services/voice_service.dart';
 import '../model_setup_screen.dart';
@@ -26,8 +27,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      final storage = context.read<StorageService>();
-      _botNameCtrl.text = storage.botName;
+      _botNameCtrl.text = context.read<ProfileService>().botName;
     });
   }
 
@@ -812,8 +812,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Widget _buildBotNameCard(BuildContext context) {
-    final storage = context.read<StorageService>();
-
     return Card(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       elevation: 4,
@@ -850,7 +848,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   onPressed: () async {
                     final name = _botNameCtrl.text.trim();
                     if (name.isNotEmpty) {
-                      await storage.setBotName(name);
+                      await context.read<ProfileService>().update((p) => p.botName = name);
                       setState(() {});
                       if (context.mounted) {
                         ScaffoldMessenger.of(context).showSnackBar(

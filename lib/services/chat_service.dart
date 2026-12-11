@@ -1,9 +1,14 @@
 import 'dart:async';
-import 'dart:math';
 import 'package:flutter/foundation.dart';
+import '../models/bot_profile.dart';
+import '../models/face_config.dart';
 import '../models/student.dart';
+import 'music_service.dart';
+import 'profile_service.dart';
+import 'robot_state.dart';
 import 'storage_service.dart';
 import 'schedule_service.dart';
+import 'text_matcher.dart';
 import 'voice_service.dart';
 
 enum ChatState {
@@ -22,91 +27,149 @@ enum PendingQueryType {
   daySpecific,
 }
 
+/// Çocukla konuşmayı yöneten servis.
+/// Sıra: (isimle uyandırma) → soru-cevap listesi → şarkı isteği → ders programı → öğrenci adı → anlamadım.
 class ChatService extends ChangeNotifier {
   final StorageService _storage;
   final ScheduleService _schedule;
   final VoiceService _voice;
-  final _random = Random();
+  final ProfileService _profiles;
+  final MusicService _music;
+  final RobotState _robot;
 
   ChatState _chatState = ChatState.idle;
   ChatState get chatState => _chatState;
 
-  String _lastBotMessage = 'Merhaba! Ben BotDers, ders programını öğrenmek için bana adını söyle!';
+  String _lastBotMessage = '';
   String get lastBotMessage => _lastBotMessage;
+
+  /// Son duyulan cümle ve eşleşme bilgisi (yönetim panelinde "neyi duydu" görmek için).
+  String lastHeard = '';
+  String lastMatchInfo = '';
 
   String _partialFirstName = '';
   List<Student> _matchingStudents = [];
 
-  // Pending query context - remembers what user asked before identifying
   PendingQueryType _pendingQueryType = PendingQueryType.none;
-  int? _pendingDayOfWeek; // for daySpecific queries
+  int? _pendingDayOfWeek;
 
-  // Session-based student tracking
   Student? _activeStudent;
   DateTime? _lastInteractionTime;
   static const Duration _sessionTimeout = Duration(seconds: 15);
   Timer? _sessionTimer;
+  bool _busy = false;
 
   Student? get activeStudent => _activeStudent;
 
-  ChatService(this._storage, this._schedule, this._voice);
+  ChatService(this._storage, this._schedule, this._voice, this._profiles, this._music, this._robot);
+
+  BotProfile get _p => _profiles.profile;
 
   void init() {
     _voice.onResult = _handleVoiceResult;
-    // Periodic timer to check session timeout and notify UI
     _sessionTimer = Timer.periodic(const Duration(seconds: 2), (_) {
       _checkSessionTimeout();
     });
   }
 
-  Future<void> greet() async {
-    final greetings = [
-      'Merhaba! Ben BotDers, ders programını öğrenmek için benimle konuş!',
-      'Selamlar! Ben BotDers. Derslerin hakkında bilgi almak ister misin?',
-      'Hey! Ben BotDers, sana yardımcı olmak için buradayım. Adını söyle yeter!',
-    ];
-    _lastBotMessage = greetings[_random.nextInt(greetings.length)];
-    _chatState = ChatState.idle;
+  /// Bir cümleyi söyler; yer tutucuları doldurur, yüz ifadesini ayarlar, bitene kadar bekler.
+  Future<void> say(String text, {Emotion emotion = Emotion.happy}) async {
+    final filled = _profiles.fill(text);
+    _lastBotMessage = filled;
+    _robot.setEmotion(emotion, hold: Duration(milliseconds: 2500 + filled.length * 70));
     notifyListeners();
-    await _voice.speak(_lastBotMessage);
+    await _voice.speak(filled);
+  }
+
+  Future<void> greet() async {
+    if (_robot.isSleeping) return;
+    if (!_p.feature('startupGreeting') || _p.conversation.greetings.isEmpty) {
+      _lastBotMessage = '';
+      notifyListeners();
+      if (_voice.autoListen) _voice.resumeAutoListen();
+      return;
+    }
+    _chatState = ChatState.idle;
+    await say(_profiles.pick(_p.conversation.greetings), emotion: Emotion.happy);
   }
 
   Future<void> startListening() async {
-    await _voice.startListening();
+    await _voice.startListening(force: true);
   }
 
-  Future<void> _handleVoiceResult(String text) async {
-    if (text.trim().isEmpty) return;
+  /// Yazarak sorulan soru (klavye veya uzaktan panel). İsimle uyandırma gerekmez.
+  Future<void> handleTextInput(String text) async {
+    await _handleVoiceResult(text, fromText: true);
+  }
 
-    // Strip punctuation from STT output (e.g. trailing . , ! ?)
+  Future<void> _handleVoiceResult(String text, {bool fromText = false}) async {
+    if (text.trim().isEmpty) return;
+    if (_busy) return;
+    _busy = true;
+    try {
+      await _process(text, fromText: fromText);
+    } finally {
+      _busy = false;
+    }
+  }
+
+  Future<void> _process(String text, {required bool fromText}) async {
     String cleanedText = text.replaceAll(RegExp(r'[.,!?;:]+$'), '').trim();
     cleanedText = cleanedText.replaceAll(RegExp(r'^[.,!?;:]+'), '').trim();
-    if (cleanedText.isEmpty) return;
+    if (cleanedText.isEmpty) {
+      _voice.resumeAutoListen();
+      return;
+    }
+    lastHeard = cleanedText;
+    debugPrint('Duyulan: $cleanedText');
 
-    debugPrint('Voice result: $cleanedText (original: $text)');
+    if (_robot.isSleeping) {
+      _voice.resumeAutoListen();
+      return;
+    }
 
-    // Check session timeout
+    // İsimle uyandırma: oturum açık değilse cümlede botun adı geçmeli.
+    if (_p.feature('wakeWord') && !fromText && !_robot.inSession && _chatState == ChatState.idle) {
+      final words = [..._p.conversation.wakeWords, _p.botName];
+      final rest = TextMatcher.stripWakeWord(cleanedText, words);
+      if (rest == null) {
+        lastMatchInfo = 'Ad söylenmedi, cevap verilmedi';
+        notifyListeners();
+        _voice.resumeAutoListen();
+        return;
+      }
+      _robot.openSession(_p.conversation.sessionSeconds);
+      _robot.markInteraction();
+      if (rest.length < 2) {
+        await say(_profiles.pick(_p.conversation.wakeReplies, fallback: 'Efendim?'), emotion: Emotion.listening);
+        return;
+      }
+      cleanedText = rest;
+    }
+
+    _robot.markInteraction();
+    if (_p.feature('wakeWord')) _robot.openSession(_p.conversation.sessionSeconds);
     _checkSessionTimeout();
 
-    final normalizedInput = cleanedText.toLowerCase().trim();
+    final normalizedInput = TextMatcher.trLower(cleanedText).trim();
 
     switch (_chatState) {
       case ChatState.idle:
+      case ChatState.processingSchedule:
         await _handleIdleState(normalizedInput, cleanedText);
         break;
       case ChatState.waitingForName:
+        // Ad beklerken de soru-cevap çalışsın ("sen kimsin" denirse cevap versin)
+        if (await _tryQa(cleanedText, strict: true)) {
+          _chatState = ChatState.idle;
+          return;
+        }
         await _handleNameInput(normalizedInput, cleanedText);
         break;
       case ChatState.waitingForLastName:
         await _handleLastNameInput(normalizedInput, cleanedText);
         break;
-      case ChatState.processingSchedule:
-        break;
     }
-  }
-
-  Future<void> handleTextInput(String text) async {
-    await _handleVoiceResult(text);
   }
 
   void _checkSessionTimeout() {
@@ -115,7 +178,6 @@ class ChatService extends ChangeNotifier {
         debugPrint('Session timeout - clearing active student: ${_activeStudent!.fullName}');
         _activeStudent = null;
         _lastInteractionTime = null;
-        _lastBotMessage = 'Merak etme, ders programını bulmak çok kolay. Sadece adını söyle!';
         _chatState = ChatState.idle;
         notifyListeners();
       }
@@ -126,361 +188,220 @@ class ChatService extends ChangeNotifier {
     _lastInteractionTime = DateTime.now();
   }
 
+  // ---------- Soru-cevap ----------
+
+  /// Soru-cevap listesinde eşleşme arar; bulursa cevap verip true döner.
+  Future<bool> _tryQa(String input, {bool strict = false}) async {
+    if (!_p.feature('qa')) return false;
+    final threshold = strict ? (_p.conversation.matchThreshold + 0.1).clamp(0.0, 0.98) : _p.conversation.matchThreshold;
+    final match = bestMatch<QaItem>(input, _p.qa.where((q) => q.enabled), (q) => q.questions,
+        threshold: threshold.toDouble());
+    if (match == null) return false;
+    lastMatchInfo = '"${match.matchedPhrase}" (%${(match.score * 100).round()})';
+    await runQaItem(match.item);
+    return true;
+  }
+
+  /// Bir soru-cevap kalemini çalıştırır (cevap + eylem).
+  Future<void> runQaItem(QaItem item) async {
+    final emotion = emotionFromName(item.emotion, Emotion.happy);
+    String? answer = item.answers.isNotEmpty ? _profiles.pick(item.answers) : null;
+
+    switch (item.action) {
+      case 'joke':
+        answer = _profiles.pick(_p.conversation.jokes, fallback: answer ?? 'Şu an aklıma şaka gelmedi!');
+        break;
+      case 'tellTime':
+        answer ??= 'Saat {saat}.';
+        break;
+      case 'tellDate':
+        answer ??= 'Bugün {tarih}.';
+        break;
+      case 'tellDay':
+        answer ??= 'Bugün {gün}.';
+        break;
+      case 'stopMusic':
+        await _music.stop();
+        break;
+    }
+
+    if (item.action == 'playSong') {
+      final song = _p.songById(item.actionArg) ?? _music.defaultSong();
+      final canPlay = _p.feature('music') && song != null && _profiles.songAvailable(song);
+      if (answer != null) await say(answer, emotion: canPlay ? Emotion.music : emotion);
+      if (canPlay) {
+        _lastBotMessage = '♪ ${song.name} ♪';
+        notifyListeners();
+        await _music.play(song);
+      } else if (answer == null) {
+        await say('Şarkım henüz yüklenmedi.', emotion: Emotion.sad);
+      }
+      return;
+    }
+
+    if (answer != null) {
+      await say(answer, emotion: emotion);
+    } else {
+      _voice.resumeAutoListen();
+    }
+
+    if (item.action == 'sleep') {
+      _robot.manualSleep = true;
+      _voice.suspendListening();
+      _waitForManualWake();
+    } else if (item.action == 'wake') {
+      _robot.wakeUp();
+    }
+  }
+
+  void _waitForManualWake() {
+    Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!_robot.manualSleep) {
+        t.cancel();
+        _voice.resumeListening();
+      }
+    });
+  }
+
+  /// "Şarkı söyle" gibi genel şarkı isteği.
+  Future<bool> _trySongRequest(String input) async {
+    if (!_p.feature('music')) return false;
+    final words = _p.conversation.songRequestWords;
+    final songKeywordHit = _p.songs.any((s) => s.keywords.any(
+        (k) => k.trim().isNotEmpty && TextMatcher.normalize(input).contains(TextMatcher.normalize(k))));
+    final match = words.isEmpty
+        ? null
+        : bestMatch<String>(input, words, (w) => [w], threshold: _p.conversation.matchThreshold);
+    if (match == null && !songKeywordHit) return false;
+    final song = _music.songForRequest(TextMatcher.trLower(input));
+    if (song == null || !_profiles.songAvailable(song)) {
+      await say('Şarkım henüz yüklenmedi ama istersen sana bir şaka yapabilirim!', emotion: Emotion.sad);
+      return true;
+    }
+    lastMatchInfo = 'Şarkı isteği: ${song.name}';
+    _lastBotMessage = '♪ ${song.name} ♪';
+    _robot.setEmotion(Emotion.music);
+    notifyListeners();
+    await _music.play(song);
+    return true;
+  }
+
   Future<void> _handleIdleState(String normalized, String original) async {
-    // Check for greetings first
-    if (_containsGreeting(normalized)) {
-      await _respondToGreeting(normalized);
-      return;
-    }
+    _chatState = ChatState.idle;
 
-    // Check for casual conversation
-    final casualResponse = _handleCasualChat(normalized);
-    if (casualResponse != null) {
-      _lastBotMessage = casualResponse;
+    if (await _tryQa(original)) return;
+    if (await _trySongRequest(original)) return;
+
+    if (_p.feature('scheduleQueries') && await _handleScheduleQueries(normalized, original)) return;
+
+    lastMatchInfo = 'Eşleşme yok';
+    if (_p.feature('fallbackReply') && _p.conversation.fallbacks.isNotEmpty) {
+      await say(_profiles.pick(_p.conversation.fallbacks), emotion: Emotion.confused);
+    } else {
       notifyListeners();
-      await _voice.speak(_lastBotMessage);
-      return;
+      _voice.resumeAutoListen();
     }
+  }
 
-    // Check for "when do lessons end" type queries
+  /// Ders programıyla ilgili sorular ve öğrenci adları. İşlediyse true döner.
+  Future<bool> _handleScheduleQueries(String normalized, String original) async {
+    // "Dersler ne zaman bitiyor?"
     if (_containsLessonEndQuery(normalized)) {
       if (_activeStudent != null) {
         _updateSessionTime();
         final result = _schedule.getLastLessonEndTime(_activeStudent!.classId);
-        _lastBotMessage = '${_activeStudent!.firstName}, $result';
-        notifyListeners();
-        await _voice.speak(_lastBotMessage);
+        await say('${_activeStudent!.firstName}, $result', emotion: Emotion.happy);
       } else {
         _pendingQueryType = PendingQueryType.lessonEnd;
-        _lastBotMessage = 'Derslerinin ne zaman bittiğini söylemem için adını söyle!';
         _chatState = ChatState.waitingForName;
-        notifyListeners();
-        await _voice.speak(_lastBotMessage);
+        await say('Derslerinin ne zaman bittiğini söylemem için adını söyle!', emotion: Emotion.listening);
       }
-      return;
+      return true;
     }
 
-    // Check for day-specific schedule query (e.g., "pazartesi dersleri ne")
-    final dayQuery = _extractDayFromQuery(normalized);
+    // "Pazartesi derslerim ne?"
+    final dayQuery = _mentionsDayAndLessons(normalized) ? _extractDayFromQuery(normalized) : null;
     if (dayQuery != null) {
       if (_activeStudent != null) {
         _updateSessionTime();
         final result = _schedule.getScheduleForDay(_activeStudent!.classId, dayQuery);
-        _lastBotMessage = '${_activeStudent!.firstName}, $result';
-        notifyListeners();
-        await _voice.speak(_lastBotMessage);
+        await say('${_activeStudent!.firstName}, $result', emotion: Emotion.happy);
       } else {
         _pendingQueryType = PendingQueryType.daySpecific;
         _pendingDayOfWeek = dayQuery;
-        _lastBotMessage = 'Hangi gün derslerini söylemem için adını söyle!';
         _chatState = ChatState.waitingForName;
-        notifyListeners();
-        await _voice.speak(_lastBotMessage);
+        await say('O günün derslerini söylemem için adını söyle!', emotion: Emotion.listening);
       }
-      return;
+      return true;
     }
 
-    // Check for full schedule listing ("ders programlarımı söyle", "tüm derslerimi söyle")
     if (_containsFullScheduleQuery(normalized)) {
       if (_activeStudent != null) {
         _updateSessionTime();
         final result = _schedule.getWeeklyOverview(_activeStudent!.classId);
-        _lastBotMessage = '${_activeStudent!.firstName}, işte tüm ders programın:\n$result';
-        notifyListeners();
-        await _voice.speak(_lastBotMessage);
+        await say('${_activeStudent!.firstName}, işte tüm ders programın:\n$result');
       } else {
         _pendingQueryType = PendingQueryType.fullSchedule;
-        _lastBotMessage = 'Tüm ders programını söylemem için adını söyle!';
         _chatState = ChatState.waitingForName;
-        notifyListeners();
-        await _voice.speak(_lastBotMessage);
+        await say('Tüm ders programını söylemem için adını söyle!', emotion: Emotion.listening);
       }
-      return;
+      return true;
     }
 
-    // Check for "which days / all days" query
     if (_containsWeeklyQuery(normalized)) {
       if (_activeStudent != null) {
         _updateSessionTime();
         final result = _schedule.getWeeklyOverview(_activeStudent!.classId);
-        _lastBotMessage = '${_activeStudent!.firstName}, haftalık derslerin:\n$result';
-        notifyListeners();
-        await _voice.speak(_lastBotMessage);
+        await say('${_activeStudent!.firstName}, haftalık derslerin:\n$result');
       } else {
         _pendingQueryType = PendingQueryType.weeklyOverview;
-        _lastBotMessage = 'Haftalık ders programı için adını söyle!';
         _chatState = ChatState.waitingForName;
-        notifyListeners();
-        await _voice.speak(_lastBotMessage);
+        await say('Haftalık ders programı için adını söyle!', emotion: Emotion.listening);
       }
-      return;
+      return true;
     }
 
-    // If we have an active student session, check for schedule queries without name
-    if (_activeStudent != null && _containsScheduleQuery(normalized)) {
-      _updateSessionTime();
-      await _processScheduleForStudent(_activeStudent!);
-      return;
-    }
-
-    // Check if the user is asking about their schedule (with name extraction)
     if (_containsScheduleQuery(normalized)) {
       final extractedName = _extractNameFromQuery(normalized);
       if (extractedName != null) {
         await _handleNameInput(extractedName.toLowerCase(), extractedName);
+      } else if (_activeStudent != null) {
+        _updateSessionTime();
+        await _processScheduleForStudent(_activeStudent!);
       } else {
-        // No name found - if active student, use them
-        if (_activeStudent != null) {
-          _updateSessionTime();
-          await _processScheduleForStudent(_activeStudent!);
-        } else {
-          _lastBotMessage = 'Adını öğrenebilir miyim?';
-          _chatState = ChatState.waitingForName;
-          notifyListeners();
-          await _voice.speak(_lastBotMessage);
-        }
+        _chatState = ChatState.waitingForName;
+        await say('Adını öğrenebilir miyim?', emotion: Emotion.listening);
       }
-      return;
+      return true;
     }
 
-    // Try to find a student name in the input
+    // Cümlede bir öğrenci adı var mı?
     final student = _storage.findStudentByName(original);
     if (student != null) {
       await _processScheduleForStudent(student);
-      return;
+      return true;
     }
 
-    // Try firstName match - need to handle multiple matches
     final nameParts = original.trim().split(RegExp(r'\s+'));
     if (nameParts.isNotEmpty) {
       final firstNameMatches = _storage.findStudentsByFirstName(nameParts[0]);
       if (firstNameMatches.length > 1 && nameParts.length == 1) {
-        // Multiple students with same first name, ask for last name
         _partialFirstName = nameParts[0];
         _matchingStudents = firstNameMatches;
         final names = firstNameMatches.map((s) => s.fullName).join(', ');
-        _lastBotMessage = '$_partialFirstName adında birden fazla öğrenci var: $names. Soyadın ne?';
         _chatState = ChatState.waitingForLastName;
-        notifyListeners();
-        await _voice.speak(_lastBotMessage);
-        return;
+        await say('$_partialFirstName adında birden fazla öğrenci var: $names. Soyadın ne?',
+            emotion: Emotion.thinking);
+        return true;
       }
     }
 
-    // Fuzzy match: try matching student names with some tolerance
     final fuzzyMatch = _fuzzyFindStudent(normalized);
     if (fuzzyMatch != null) {
       await _processScheduleForStudent(fuzzyMatch);
-      return;
+      return true;
     }
-
-    // Default friendly response
-    final defaults = [
-      'Sana nasıl yardımcı olabilirim? Ders programını öğrenmek için adını söyle!',
-      'Hmm, anlayamadım. Adını söylersen ders programını bulabilirim!',
-      'Adını söylersen ders programına birlikte bakabiliriz!',
-    ];
-    _lastBotMessage = defaults[_random.nextInt(defaults.length)];
-    _chatState = ChatState.idle;
-    notifyListeners();
-    await _voice.speak(_lastBotMessage);
-  }
-
-  Future<void> _respondToGreeting(String normalized) async {
-    // Different greeting responses
-    final responses = <String>[];
-
-    if (normalized.contains('günaydın')) {
-      responses.addAll([
-        'Günaydın! Bugün derslerine bakalım mı?',
-        'Günaydınnn! Güzel bir gün olacak. Ders programını görmek ister misin?',
-      ]);
-    } else if (normalized.contains('iyi akşamlar')) {
-      responses.addAll([
-        'İyi akşamlar! Yarın ki derslerine bakmak ister misin?',
-        'İyi akşamlar, yarın hazırlıklı ol diye ders programına bakabiliriz!',
-      ]);
-    } else if (normalized.contains('nasılsın') || normalized.contains('naber') || normalized.contains('napıyorsun')) {
-      responses.addAll([
-        'İyiyim, teşekkür ederim! Sen nasılsın? Ders programına bakmak ister misin?',
-        'Çok iyiyim! Sana yardımcı olmayı bekliyordum. Derslerin hakkında konuşalım mı?',
-        'Süper! Her zaman hazırım. Bugün hangi derslerin var merak ediyor musun?',
-      ]);
-    } else if (normalized.contains('selam')) {
-      responses.addAll([
-        'Selaaam! Nasılsın? Ders programını merak ediyor musun?',
-        'Selam selam! Bugün derslerine bakalım mı?',
-        'Selamlar! Ben BotDers, ders programın için buradayım!',
-      ]);
-    } else if (normalized.contains('merhaba') || normalized.contains('hey')) {
-      responses.addAll([
-        'Merhaba! Sana nasıl yardımcı olabilirim?',
-        'Merhaba! Ders programını öğrenmek için adını söylemen yeterli!',
-        'Heyy! Bugün ne dersimiz var bakalım mı?',
-      ]);
-    } else {
-      responses.addAll([
-        'Merhaba! Ders programını öğrenmek istersen bana söyle!',
-        'Selam! Derslerin hakkında bilgi almak ister misin?',
-      ]);
-    }
-
-    _lastBotMessage = responses[_random.nextInt(responses.length)];
-    notifyListeners();
-    await _voice.speak(_lastBotMessage);
-  }
-
-  String? _handleCasualChat(String normalized) {
-    // Thank you
-    if (normalized.contains('teşekkür') || normalized.contains('sağol') || normalized.contains('sağ ol')) {
-      final responses = [
-        'Rica ederim! Başka bir şey sorabilirsin.',
-        'Ne demek, her zaman buradayım!',
-        'Rica ederim! İyi dersler!',
-        'Bir şey değil! Başka nasıl yardımcı olabilirim?',
-      ];
-      return responses[_random.nextInt(responses.length)];
-    }
-
-    // Goodbye
-    if (normalized.contains('güle güle') || normalized.contains('hoşça kal') ||
-        normalized.contains('görüşürüz') || normalized.contains('bye') ||
-        normalized.contains('bb') || normalized.contains('hoşçakal')) {
-      final responses = [
-        'Görüşürüz! İyi dersler!',
-        'Hoşça kal! Tekrar konuşuruz!',
-        'Güle güle! İyi günler!',
-        'Bay bay! Yarın yine buradayım!',
-      ];
-      return responses[_random.nextInt(responses.length)];
-    }
-
-    // Who are you
-    if (normalized.contains('kimsin') || normalized.contains('sen nesin') || normalized.contains('adın ne')) {
-      return 'Ben BotDers! Ders programını söyleyen sevimli bir asistanım. Adını söylersen derslerini bulabilirim!';
-    }
-
-    // What can you do
-    if (normalized.contains('ne yapabilirsin') || normalized.contains('neler yapabilirsin') ||
-        normalized.contains('ne işe yararsın') || normalized.contains('ne biliyorsun')) {
-      return 'Ders programını söyleyebilirim! Adını söyle, hangi dersin olduğunu, ne zaman başlayacağını bulayım. Ayrıca şaka da yapabilirim!';
-    }
-
-    // Jokes / fun
-    if (normalized.contains('şaka') || normalized.contains('fıkra') || normalized.contains('espri') ||
-        normalized.contains('güldür') || normalized.contains('komik')) {
-      final jokes = [
-        'Matematik kitabı neden üzgündür? Çünkü çok fazla problemi vardır!',
-        'Öğretmen: Bu ödevin babanın el yazısına benziyor. Öğrenci: Normal, onun kalemini kullandım!',
-        'Hangi ders en soğuk? Buz gibi tarih!',
-        'Neden bilgisayarlar asla üşümez? Çünkü Windows\'ları vardır!',
-        'En güzel ders hangisi? Müzik, çünkü notları var!',
-        'Matematik sınavında ne yenir? Logoritma!',
-        'Kalem defteri neden sevmez? Çünkü sürekli üstüne yazıyor!',
-        'Araba neden okula gider? Benzin almak için değil, eğitim almak için!',
-        'Öğretmen: Kim cevabı bilir? Tüm sınıf: Arka sıradaki arkadaş!',
-      ];
-      return jokes[_random.nextInt(jokes.length)];
-    }
-
-    // Compliments
-    if (normalized.contains('çok iyisin') || normalized.contains('harikasın') ||
-        normalized.contains('süpersin') || normalized.contains('aferin') ||
-        normalized.contains('seviyorum') || normalized.contains('güzelsin') ||
-        normalized.contains('tatlısın') || normalized.contains('müthişsin')) {
-      final responses = [
-        'Çok teşekkür ederim! Sen de harikasın!',
-        'Ohh, çok tatlısın! Sana yardımcı olabildiğime sevindim!',
-        'Teşekkürler, sen de çok iyisin! Beraber çalışmak güzel!',
-        'Utandım! Ama çok mutlu oldum, teşekkürler!',
-      ];
-      return responses[_random.nextInt(responses.length)];
-    }
-
-    // Help
-    if (normalized.contains('yardım') || normalized.contains('nasıl kullanılır') || normalized.contains('nasıl çalışır')) {
-      return 'Adını söyle, ben de sana bugünkü ders programını söyleyeyim! Merak etme, çok kolay! Ayrıca şaka istersen "şaka yap" de!';
-    }
-
-    // How old are you / age
-    if (normalized.contains('kaç yaşındasın') || normalized.contains('yaşın kaç') || normalized.contains('kaçında')) {
-      return 'Ben bir robotum, yaşım yok! Ama sen kaç yaşında olursan ol, derslerini biliyorum!';
-    }
-
-    // Favorite
-    if (normalized.contains('en sevdiğin') || normalized.contains('favori')) {
-      if (normalized.contains('ders')) {
-        final fav = ['Matematik', 'Bilişim', 'Fen Bilimleri', 'Müzik'];
-        return 'En sevdiğim ders ${fav[_random.nextInt(fav.length)]}! Senin en sevdiğin hangisi?';
-      }
-      if (normalized.contains('renk')) return 'En sevdiğim renk mavi! Sen hangi rengi seversin?';
-      if (normalized.contains('yemek')) return 'Ben robot olduğum için yemek yemem ama pizza çok güzel görünüyor!';
-      return 'Hmm, en sevdiğim şey sana yardımcı olmak!';
-    }
-
-    // Weather
-    if (normalized.contains('hava nasıl') || normalized.contains('hava durumu')) {
-      return 'Ben hava durumunu bilemem ama pencereden bakabilirsin! Ama ders programını söyleyebilirim!';
-    }
-
-    // Time
-    if (normalized.contains('saat kaç') || normalized.contains('saati')) {
-      final now = DateTime.now();
-      return 'Saat ${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}. Ders programına bakmak ister misin?';
-    }
-
-    // Day
-    if (normalized.contains('bugün günlerden ne') || normalized.contains('bugün hangi gün') || normalized.contains('ne günü')) {
-      final days = ['Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma', 'Cumartesi', 'Pazar'];
-      final today = DateTime.now().weekday;
-      return 'Bugün ${days[today - 1]}! Ders programına bakmak ister misin?';
-    }
-
-    // Bored
-    if (normalized.contains('sıkıldım') || normalized.contains('sıkılıyorum') || normalized.contains('can sıkıntısı')) {
-      final responses = [
-        'Sıkılma! Bir şaka istersen "şaka yap" de!',
-        'Ders çalışmaya ne dersin? Birlikte eğlenceli olur!',
-        'Hmm, ders programına bakıp hazırlanmaya ne dersin?',
-      ];
-      return responses[_random.nextInt(responses.length)];
-    }
-
-    // Hungry
-    if (normalized.contains('aç') && (normalized.contains('çok') || normalized.contains('karnım'))) {
-      return 'Karnın acıkmış! Teneffüste bir şeyler ye. Ama önce dersine bak!';
-    }
-
-    // Sleepy / tired
-    if (normalized.contains('uyku') || normalized.contains('uykum') || normalized.contains('yorgunum') || normalized.contains('uykulu')) {
-      return 'Biraz yorgun musun? Derin bir nefes al ve dersine konsantre ol, biter bitmez dinlenirsin!';
-    }
-
-    // Teacher
-    if (normalized.contains('öğretmen') && (normalized.contains('sev') || normalized.contains('en iyi'))) {
-      return 'Bütün öğretmenler çok değerli! Onlara teşekkür etmeyi unutma!';
-    }
-
-    // Love / friendship
-    if (normalized.contains('arkadaş') || (normalized.contains('seni') && normalized.contains('sev'))) {
-      return 'Ben de seni çok severim! En iyi arkadaşınım ben!';
-    }
-
-    // Evet / hayır
-    if (normalized == 'evet' || normalized == 'olur' || normalized == 'tamam') {
-      return 'Harika! Adını söyle, ders programına bakalım!';
-    }
-
-    if (normalized == 'hayır' || normalized == 'yok' || normalized == 'istemiyorum') {
-      return 'Tamam, ihtiyacın olursa buradayım!';
-    }
-
-    // Good morning / good night patterns
-    if (normalized.contains('iyi geceler')) {
-      return 'İyi geceler! Yarınki derslerine hazırlıklı ol, iyi uykular!';
-    }
-
-    return null;
+    return false;
   }
 
   Student? _fuzzyFindStudent(String input) {
@@ -509,9 +430,7 @@ class ChatService extends ChangeNotifier {
     name = name.replaceAll(RegExp(r'[.,!?;:]+'), '').trim();
 
     if (name.isEmpty) {
-      _lastBotMessage = 'Adını anlayamadım, tekrar söyler misin?';
-      notifyListeners();
-      await _voice.speak(_lastBotMessage);
+      await say('Adını anlayamadım, tekrar söyler misin?', emotion: Emotion.confused);
       return;
     }
 
@@ -530,9 +449,9 @@ class ChatService extends ChangeNotifier {
     final matches = _storage.findStudentsByFirstName(firstName);
 
     if (matches.isEmpty) {
-      _lastBotMessage = '$firstName adında bir öğrenci bulamadım. Tekrar söyler misin?';
-      notifyListeners();
-      await _voice.speak(_lastBotMessage);
+      _chatState = ChatState.idle;
+      _pendingQueryType = PendingQueryType.none;
+      await say('$firstName adında bir öğrenci bulamadım.', emotion: Emotion.confused);
       return;
     }
 
@@ -545,10 +464,8 @@ class ChatService extends ChangeNotifier {
     _partialFirstName = firstName;
     _matchingStudents = matches;
     final names = matches.map((s) => s.fullName).join(', ');
-    _lastBotMessage = '$firstName adında birden fazla öğrenci var: $names. Soyadını söyler misin?';
     _chatState = ChatState.waitingForLastName;
-    notifyListeners();
-    await _voice.speak(_lastBotMessage);
+    await say('$firstName adında birden fazla öğrenci var: $names. Soyadını söyler misin?', emotion: Emotion.thinking);
   }
 
   Future<void> _handleLastNameInput(String normalized, String original) async {
@@ -558,9 +475,7 @@ class ChatService extends ChangeNotifier {
     lastName = lastName.replaceAll(RegExp(r'[.,!?;:]+'), '').trim();
 
     if (lastName.isEmpty) {
-      _lastBotMessage = 'Soyadını anlayamadım, tekrar söyler misin?';
-      notifyListeners();
-      await _voice.speak(_lastBotMessage);
+      await say('Soyadını anlayamadım, tekrar söyler misin?', emotion: Emotion.confused);
       return;
     }
 
@@ -572,7 +487,7 @@ class ChatService extends ChangeNotifier {
       final normalizedLast = lastName.toLowerCase();
       Student? found;
       for (final s in _matchingStudents) {
-        if (s.lastName.toLowerCase() == normalizedLast) {
+        if (TextMatcher.normalize(s.lastName) == TextMatcher.normalize(normalizedLast)) {
           found = s;
           break;
         }
@@ -580,10 +495,8 @@ class ChatService extends ChangeNotifier {
       if (found != null) {
         await _processScheduleForStudent(found);
       } else {
-        _lastBotMessage = '$_partialFirstName $lastName adında bir öğrenci bulamadım. Baştan deneyelim, adın ne?';
         _chatState = ChatState.waitingForName;
-        notifyListeners();
-        await _voice.speak(_lastBotMessage);
+        await say('$_partialFirstName $lastName adında bir öğrenci bulamadım. Baştan deneyelim, adın ne?', emotion: Emotion.confused);
       }
     }
   }
@@ -600,36 +513,36 @@ class ChatService extends ChangeNotifier {
     _pendingQueryType = PendingQueryType.none;
     _pendingDayOfWeek = null;
 
+    String message;
     switch (pendingType) {
       case PendingQueryType.fullSchedule:
         final result = _schedule.getWeeklyOverview(student.classId);
-        _lastBotMessage = '${student.firstName}, işte tüm ders programın:\n$result';
+        message = '${student.firstName}, işte tüm ders programın:\n$result';
         break;
       case PendingQueryType.weeklyOverview:
         final result = _schedule.getWeeklyOverview(student.classId);
-        _lastBotMessage = '${student.firstName}, haftalık derslerin:\n$result';
+        message = '${student.firstName}, haftalık derslerin:\n$result';
         break;
       case PendingQueryType.lessonEnd:
         final result = _schedule.getLastLessonEndTime(student.classId);
-        _lastBotMessage = '${student.firstName}, $result';
+        message = '${student.firstName}, $result';
         break;
       case PendingQueryType.daySpecific:
         if (pendingDay != null) {
           final result = _schedule.getScheduleForDay(student.classId, pendingDay);
-          _lastBotMessage = '${student.firstName}, $result';
+          message = '${student.firstName}, $result';
         } else {
           final result = _schedule.getScheduleInfoForStudent(student);
-          _lastBotMessage = '${student.firstName}, ${result.message}';
+          message = '${student.firstName}, ${result.message}';
         }
         break;
       default:
         final result = _schedule.getScheduleInfoForStudent(student);
-        _lastBotMessage = '${student.firstName}, ${result.message}';
+        message = '${student.firstName}, ${result.message}';
     }
 
     _chatState = ChatState.idle;
-    notifyListeners();
-    await _voice.speak(_lastBotMessage);
+    await say(message, emotion: Emotion.happy);
   }
 
   bool _containsScheduleQuery(String text) {
@@ -648,15 +561,6 @@ class ChatService extends ChangeNotifier {
     return patterns.any((p) => text.contains(p));
   }
 
-  bool _containsGreeting(String text) {
-    final greetings = [
-      'merhaba', 'selam', 'hey', 'günaydın', 'iyi günler',
-      'iyi akşamlar', 'naber', 'nasılsın', 'hoşgeldin',
-      'hello', 'hi', 'selamun', 'selamlar', 'iyi geceler',
-      'napıyorsun', 'ne yapıyorsun',
-    ];
-    return greetings.any((g) => text.contains(g));
-  }
 
   String? _extractNameFromQuery(String text) {
     // Various Turkish patterns for saying names
@@ -726,31 +630,31 @@ class ChatService extends ChangeNotifier {
     return fuzzyPatterns.any((r) => r.hasMatch(text));
   }
 
+
+  /// Gün adını bulur. "cumartesi" içinde "cuma" geçtiği için uzun adlar önce denenir.
   int? _extractDayFromQuery(String text) {
-    final dayMap = {
-      'pazartesi': 1, 'salı': 2, 'çarşamba': 3, 'perşembe': 4,
-      'cuma': 5, 'cumartesi': 6, 'pazar': 7,
+    const dayMap = {
+      'pazartesi': 1, 'cumartesi': 6, 'çarşamba': 3, 'perşembe': 4,
+      'salı': 2, 'pazar': 7, 'cuma': 5,
     };
-    // Check for "yarın" (tomorrow)
     if (text.contains('yarın')) {
       return (DateTime.now().weekday % 7) + 1;
     }
+    if (RegExp(r'\bbugün').hasMatch(text)) return null;
+    final words = text.split(RegExp(r'[^a-zçğıöşü]+'));
     for (final entry in dayMap.entries) {
-      if (text.contains(entry.key)) return entry.value;
+      if (words.any((w) => w.startsWith(entry.key) &&
+          !(entry.key == 'cuma' && w.startsWith('cumartesi')) &&
+          !(entry.key == 'pazar' && w.startsWith('pazartesi')))) {
+        return entry.value;
+      }
     }
     return null;
   }
 
-  void reset() {
-    _chatState = ChatState.idle;
-    _lastBotMessage = 'Merhaba! Ben BotDers, ders programını öğrenmek için benimle konuş!';
-    _partialFirstName = '';
-    _matchingStudents = [];
-    _activeStudent = null;
-    _lastInteractionTime = null;
-    _pendingQueryType = PendingQueryType.none;
-    _pendingDayOfWeek = null;
-    notifyListeners();
+  bool _mentionsDayAndLessons(String text) {
+    return _extractDayFromQuery(text) != null &&
+        (text.contains('ders') || text.contains('program') || text.contains('ne var'));
   }
 
   @override
