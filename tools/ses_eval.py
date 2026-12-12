@@ -74,6 +74,22 @@ def try_ema():
         print('ema run', repr(e), flush=True)
 try_ema()
 
+def try_ahenk():
+    try:
+        from huggingface_hub import snapshot_download
+        d = snapshot_download("ozgurguler/ahenk-cep-tr", allow_patterns=["*.pt", "ahenk_cep.py", "config.json"])
+        sys.path.insert(0, d)
+        from ahenk_cep import AhenkCep
+        t = AhenkCep(f"{d}/student.pt", f"{d}/decoder.pt")
+        for i, s in enumerate(SENTS):
+            audio, sr = t.say(s)
+            fn = f'{OUT}/ahenk_normal_{i+1}.wav'
+            sf.write(fn, audio, sr)
+            results.setdefault('ahenk_normal', []).append(fn)
+    except Exception as e:
+        print('ahenk', repr(e), flush=True)
+try_ahenk()
+
 # Anlaşılırlık: faster-whisper medium ile
 from faster_whisper import WhisperModel
 wm = WhisperModel('medium', device='cpu', compute_type='int8')
@@ -101,5 +117,14 @@ for k, files in results.items():
     rep.append(f'== {k}: WER {100*e/n:.1f}%  toplam süre {durs:.1f} sn')
     print(rep[-1], flush=True)
 open(f'{OUT}/sonuclar.txt', 'w').write('\n'.join(rep))
+# Dinlemek için her ses için tek dosya: cümleler arka arkaya
+for k, files in results.items():
+    parts = []; sr0 = None
+    for fn in files:
+        a, sr = sf.read(fn, dtype='float32')
+        if sr0 is None: sr0 = sr
+        if sr != sr0: continue
+        parts += [a, np.zeros(int(0.6 * sr0), dtype=np.float32)]
+    sf.write(f'{OUT}/ORNEK_{k}.wav', np.concatenate(parts), sr0)
 for v in ['ilkiz', 'eren']:
     subprocess.run(['tar', 'cjf', f'{OUT}/vits-piper-tr_TR-{v}-medium.tar.bz2', '-C', 'models', v], check=True)

@@ -4,6 +4,8 @@ on:
     branches: [ses-adaylari]
 jobs:
   eval:
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -12,7 +14,7 @@ jobs:
       - name: Kurulum
         run: |
           pip install -q sherpa-onnx==1.12.28 onnx soundfile numpy faster-whisper
-          pip install -q --extra-index-url https://download.pytorch.org/whl/cpu torch ema-lightning || echo "ema yok"
+          pip install -q --extra-index-url https://download.pytorch.org/whl/cpu torch ema-lightning==1.1.2 huggingface_hub "git+https://github.com/ozguradmin/ahenk-turkish-tts" || echo "ahenk paketi yok"
       - name: Modelleri indir
         run: |
           mkdir -p k2 hf
@@ -26,6 +28,12 @@ jobs:
           ls -la hf
       - name: Değerlendir
         run: python tools/ses_eval.py
+      - name: Örnekleri taslak sürüme ekle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete ses-adaylari --repo "$GITHUB_REPOSITORY" --yes 2>/dev/null || true
+          gh release create ses-adaylari out/ORNEK_*.wav out/sonuclar.txt out/*.tar.bz2 --repo "$GITHUB_REPOSITORY" --draft --title "Ses adayları (geçici, yayınlanmayacak)" --notes "Karşılaştırma örnekleri."
       - uses: actions/upload-artifact@v4
         with:
           name: ses-adaylari
