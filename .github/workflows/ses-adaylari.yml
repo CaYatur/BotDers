@@ -1,0 +1,34 @@
+name: Ses adayları
+on:
+  push:
+    branches: [ses-adaylari]
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - name: Kurulum
+        run: |
+          pip install -q sherpa-onnx onnx soundfile numpy faster-whisper
+          pip install -q --extra-index-url https://download.pytorch.org/whl/cpu torch ema-lightning || echo "ema yok"
+      - name: Modelleri indir
+        run: |
+          mkdir -p k2 hf
+          for v in dfki fettah fahrettin; do curl -sL https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-tr_TR-$v-medium.tar.bz2 | tar xj -C k2; done
+          curl -sL -o hf/ilkiz.onnx https://huggingface.co/ilkeraktuna/piper-tts-tr-ilkiz-medium/resolve/main/ilkiz.onnx
+          curl -sL -o hf/ilkiz.onnx.json https://huggingface.co/ilkeraktuna/piper-tts-tr-ilkiz-medium/resolve/main/ilkiz.onnx.json
+          curl -sL -o hf/model.onnx https://huggingface.co/99eren99/piper-turkish-tts/resolve/main/model.onnx
+          curl -sL -o hf/config.json https://huggingface.co/99eren99/piper-turkish-tts/resolve/main/config.json
+          curl -sL -o hf/README_ilkiz.md https://huggingface.co/ilkeraktuna/piper-tts-tr-ilkiz-medium/resolve/main/README.md
+          curl -sL -o hf/README_eren.md https://huggingface.co/99eren99/piper-turkish-tts/resolve/main/README.md
+          ls -la hf
+      - name: Değerlendir
+        run: python tools/ses_eval.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ses-adaylari
+          path: |
+            out
+            hf/README_*.md
