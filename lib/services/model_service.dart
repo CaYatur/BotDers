@@ -81,7 +81,7 @@ class ModelService extends ChangeNotifier {
     TtsVoiceModel(
       id: 'tr_TR-dfki-medium',
       name: 'DFKI Medium',
-      description: 'Standart Türkçe ses (~65 MB)',
+      description: 'Tok, yetişkin erkek sesi (~65 MB)',
       archiveUrl: 'https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-tr_TR-dfki-medium.tar.bz2',
       extractedDir: 'vits-piper-tr_TR-dfki-medium',
       onnxFile: 'tr_TR-dfki-medium.onnx',
@@ -90,7 +90,7 @@ class ModelService extends ChangeNotifier {
     TtsVoiceModel(
       id: 'tr_TR-fettah-medium',
       name: 'Fettah Medium',
-      description: 'Erkek ses, Fettah (~65 MB)',
+      description: 'Daha ince, net ve sıcak ses; çocuklar için önerilen (~65 MB)',
       archiveUrl: 'https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-tr_TR-fettah-medium.tar.bz2',
       extractedDir: 'vits-piper-tr_TR-fettah-medium',
       onnxFile: 'tr_TR-fettah-medium.onnx',
@@ -99,7 +99,7 @@ class ModelService extends ChangeNotifier {
     TtsVoiceModel(
       id: 'tr_TR-fahrettin-medium',
       name: 'Fahrettin Medium',
-      description: 'Farklı erkek ses (~65 MB)',
+      description: 'Kalın erkek sesi (~65 MB)',
       archiveUrl: 'https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-tr_TR-fahrettin-medium.tar.bz2',
       extractedDir: 'vits-piper-tr_TR-fahrettin-medium',
       onnxFile: 'tr_TR-fahrettin-medium.onnx',
@@ -151,7 +151,7 @@ class ModelService extends ChangeNotifier {
     SttModelOption(
       id: 'whisper-small',
       name: 'Whisper Small',
-      description: 'En iyi Türkçe anlama, biraz daha yavaş (~540 MB)',
+      description: 'İyi Türkçe anlama, orta hız (~540 MB). Belleği az tabletler için.',
       files: {
         'small-encoder.int8.onnx': 'https://huggingface.co/csukuangfj/sherpa-onnx-whisper-small/resolve/main/small-encoder.int8.onnx',
         'small-decoder.int8.onnx': 'https://huggingface.co/csukuangfj/sherpa-onnx-whisper-small/resolve/main/small-decoder.int8.onnx',
@@ -162,18 +162,69 @@ class ModelService extends ChangeNotifier {
       tokensFile: 'small-tokens.txt',
       sizeMb: 540,
     ),
+    SttModelOption(
+      id: 'whisper-turbo',
+      name: 'Whisper Turbo',
+      description: 'En iyi Türkçe anlama; gürültüde ve çocuk sesinde daha sağlam (~1 GB, en az 4 GB bellek)',
+      files: {
+        'turbo-encoder.int8.onnx': 'https://huggingface.co/csukuangfj/sherpa-onnx-whisper-turbo/resolve/main/turbo-encoder.int8.onnx',
+        'turbo-decoder.int8.onnx': 'https://huggingface.co/csukuangfj/sherpa-onnx-whisper-turbo/resolve/main/turbo-decoder.int8.onnx',
+        'turbo-tokens.txt': 'https://huggingface.co/csukuangfj/sherpa-onnx-whisper-turbo/resolve/main/turbo-tokens.txt',
+      },
+      encoderFile: 'turbo-encoder.int8.onnx',
+      decoderFile: 'turbo-decoder.int8.onnx',
+      tokensFile: 'turbo-tokens.txt',
+      sizeMb: 1040,
+    ),
   ];
 
   String _modelsPath = '';
   String get modelsPath => _modelsPath;
 
-  /// Kurulumda önerilen (en iyi) modeller.
-  static const String recommendedTtsId = 'tr_TR-dfki-medium';
-  static const String recommendedSttId = 'whisper-small';
+  /// Kurulumda önerilen konuşma sesi: çocuklar için daha ince ve net ses.
+  static const String recommendedTtsId = 'tr_TR-fettah-medium';
+
+  /// En iyi ses tanıma (belleği yeten cihazlarda önerilir).
+  static const String bestSttId = 'whisper-turbo';
+
+  /// Belleği az cihazlar için ses tanıma.
+  static const String lightSttId = 'whisper-small';
+
+  /// Turbo için gereken en az toplam bellek (MB). "4 GB" tabletler ~3.6 GB gösterir.
+  static const int turboMinRamMb = 3300;
+
+  static const List<String> ttsPreference = [
+    'tr_TR-fettah-medium', 'tr_TR-dfki-medium', 'tr_TR-fahrettin-medium', 'tr_TR-robotik'
+  ];
+  static const List<String> sttPreference = ['whisper-turbo', 'whisper-small', 'whisper-base', 'whisper-tiny'];
+
+  /// Cihazın toplam belleği (MB). Okunamazsa null.
+  static int? deviceRamMb() {
+    try {
+      if (Platform.isAndroid || Platform.isLinux) {
+        final line = File('/proc/meminfo')
+            .readAsLinesSync()
+            .firstWhere((l) => l.startsWith('MemTotal'), orElse: () => '');
+        final kb = int.tryParse(RegExp(r'(\d+)').firstMatch(line)?.group(1) ?? '');
+        return kb == null ? null : kb ~/ 1024;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  /// Bu cihaz için önerilen ses tanıma modeli.
+  static String recommendedSttFor(int? ramMb) =>
+      (ramMb == null || ramMb >= turboMinRamMb) ? bestSttId : lightSttId;
+
+  static String? _recommendedSttCache;
+  static String get recommendedSttId => _recommendedSttCache ??= recommendedSttFor(deviceRamMb());
 
   // Active model IDs
   String _activeTtsId = recommendedTtsId;
   String _activeSttId = recommendedSttId;
+
+  /// Önerilen modeller değişince bir kez sorulsun diye sürüm numarası.
+  static const int defaultsVersion = 2;
 
   /// Seçim değişince çağrılır (seçimi kalıcı kaydetmek için).
   void Function(String ttsId, String sttId)? onSelectionChanged;
@@ -234,13 +285,13 @@ class ModelService extends ChangeNotifier {
     _activeTtsId = pickUsableId(
       current: _activeTtsId,
       recommended: recommendedTtsId,
-      preference: const ['tr_TR-dfki-medium', 'tr_TR-fettah-medium', 'tr_TR-fahrettin-medium', 'tr_TR-robotik'],
+      preference: ttsPreference,
       isDownloaded: (id) => isTtsModelDownloaded(availableTtsModels.firstWhere((m) => m.id == id)),
     );
     _activeSttId = pickUsableId(
       current: _activeSttId,
       recommended: recommendedSttId,
-      preference: const ['whisper-small', 'whisper-base', 'whisper-tiny'],
+      preference: sttPreference,
       isDownloaded: (id) => isSttModelDownloaded(availableSttModels.firstWhere((m) => m.id == id)),
     );
     if ('$_activeTtsId|$_activeSttId' != before) onSelectionChanged?.call(_activeTtsId, _activeSttId);
@@ -302,9 +353,22 @@ class ModelService extends ChangeNotifier {
 
       // Download active STT
       if (!isSttModelReady) {
-        _statusMessage = 'STT modeli indiriliyor...';
+        _statusMessage = 'Ses tanıma modeli indiriliyor...';
         notifyListeners();
-        await _downloadSttModel(activeSttModel);
+        try {
+          await _downloadSttModel(activeSttModel);
+        } catch (e) {
+          // En büyük model inmezse (yer, bağlantı) daha küçüğüyle devam et; robot dilsiz kalmasın.
+          if (_activeSttId != lightSttId) {
+            debugPrint('$_activeSttId indirilemedi ($e); $lightSttId deneniyor');
+            _statusMessage = 'Büyük model inmedi, ${availableSttModels.firstWhere((m) => m.id == lightSttId).name} kuruluyor...';
+            _activeSttId = lightSttId;
+            notifyListeners();
+            await _downloadSttModel(activeSttModel);
+          } else {
+            rethrow;
+          }
+        }
       }
 
       onSelectionChanged?.call(_activeTtsId, _activeSttId);
@@ -458,7 +522,10 @@ class ModelService extends ChangeNotifier {
     final totalBytes = response.contentLength;
     var bytesReceived = 0;
 
-    final sink = file.openWrite();
+    // Önce geçici dosyaya yaz, tamamı inince adını değiştir: yarım kalan indirme
+    // "kurulu" sanılıp bozuk modelle robotun hiç duymamasına yol açmasın.
+    final part = File('${file.path}.part');
+    final sink = part.openWrite();
     try {
       await for (final chunk in response) {
         sink.add(chunk);
@@ -475,6 +542,14 @@ class ModelService extends ChangeNotifier {
     } finally {
       await sink.close();
     }
+    if (totalBytes > 0 && bytesReceived != totalBytes) {
+      try {
+        await part.delete();
+      } catch (_) {}
+      throw Exception('$fileName eksik indi ($bytesReceived / $totalBytes bayt)');
+    }
+    if (file.existsSync()) await file.delete();
+    await part.rename(file.path);
 
     debugPrint('Downloaded $fileName (${(bytesReceived / 1024 / 1024).toStringAsFixed(1)} MB)');
   }

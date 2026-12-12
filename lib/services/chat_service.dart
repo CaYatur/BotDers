@@ -63,6 +63,43 @@ class ChatService extends ChangeNotifier {
   Timer? _sessionTimer;
   bool _busy = false;
 
+  /// Robot meşgulken (konuşurken) duyulan son cümle; iş bitince sırayla işlenir, kaybolmaz.
+  String? _queuedText;
+  bool _queuedFromText = false;
+
+  /// Robotun en son sesli söylediği cümle ("tekrar et" denince yeniden söylenir).
+  String _lastSpoken = '';
+  String get lastSpoken => _lastSpoken;
+
+  /// En son yapılan tekrarlanabilir şey (şaka, bilgi, bilmece, oyun): "bir tane daha" denince yeniden yapılır.
+  Future<void> Function()? _lastRepeatable;
+  String _lastRepeatableName = '';
+  DateTime _lastRepeatableAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  void _rememberRepeatable(String name, Future<void> Function() fn) {
+    _lastRepeatable = fn;
+    _lastRepeatableName = name;
+    _lastRepeatableAt = DateTime.now();
+  }
+
+  /// Anlaşılamayan son cümle: kişi cümlesini yarıda kesilip tamamlarsa birleştirip yeniden denenir.
+  String? _pendingFragment;
+  DateTime _pendingFragmentAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  DateTime _lastAskRepeat = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// "Tekrar et" anlamına gelen sözler (oyun dışında da geçerli).
+  static const List<String> repeatPhrases = [
+    'tekrar et', 'tekrar eder misin', 'tekrar söyle', 'tekrar söyler misin', 'tekrarla',
+    'ne dedin', 'ne dediniz', 'anlamadım', 'duyamadım', 'bir daha söyle', 'bir daha söyler misin',
+  ];
+
+  /// "Bir tane daha" anlamına gelen sözler.
+  static const List<String> morePhrases = [
+    'bir tane daha', 'bir daha', 'başka', 'başka bir tane', 'devam', 'devam et', 'yine', 'daha',
+    'bir daha anlat', 'bir tane daha anlat', 'bir tane daha sor', 'başka anlat', 'başka sor',
+  ];
+
   Student? get activeStudent => _activeStudent;
 
   ChatService(this._storage, this._schedule, this._voice, this._profiles, this._music, this._robot);
@@ -75,6 +112,7 @@ class ChatService extends ChangeNotifier {
 
   void init() {
     _voice.onResult = _handleVoiceResult;
+    _voice.onUnclear = _handleUnclear;
     _sessionTimer = Timer.periodic(const Duration(seconds: 2), (_) {
       _checkSessionTimeout();
       _checkQuizTimeout();
@@ -85,6 +123,7 @@ class ChatService extends ChangeNotifier {
   Future<void> say(String text, {Emotion emotion = Emotion.happy}) async {
     final filled = _profiles.fill(text);
     _lastBotMessage = filled;
+    _lastSpoken = filled;
     _robot.setEmotion(emotion, hold: Duration(milliseconds: 2500 + filled.length * 70));
     notifyListeners();
     await _voice.speak(filled);
@@ -127,14 +166,92 @@ class ChatService extends ChangeNotifier {
   }
 
   Future<void> _handleVoiceResult(String text, {bool fromText = false}) async {
-    if (text.trim().isEmpty) return;
-    if (_busy) return;
+    if (text.trim().isEmpty) {
+      _voice.resumeAutoListen();
+      return;
+    }
+    if (_busy) {
+      // Eskiden bu cümle atılıyordu ve robot bir daha dinlemeye dönmüyordu ("görüldü atma").
+      // Şimdi sıraya alınır ve iş bitince cevaplanır.
+      _queuedText = text;
+      _queuedFromText = fromText;
+      return;
+    }
     _busy = true;
     try {
-      await _process(text, fromText: fromText);
+      var next = text;
+      var nextFromText = fromText;
+      for (var guard = 0; guard < 3; guard++) {
+        try {
+          await _process(next, fromText: nextFromText);
+        } catch (e, st) {
+          debugPrint('Cümle işlenirken hata: $e\n$st');
+          await say('Bir şeyler karıştı, bir daha söyler misin?', emotion: Emotion.confused);
+        }
+        final q = _queuedText;
+        if (q == null) break;
+        _queuedText = null;
+        next = q;
+        nextFromText = _queuedFromText;
+      }
     } finally {
       _busy = false;
+      // Ne olursa olsun dinlemeye geri dön (konuşma sürüyorsa bitince kendisi döner).
+      _voice.resumeAutoListen();
     }
+  }
+
+  /// Biri konuştu ama ses tanıma bir şey çıkaramadı: cevapsız bırakma, tekrar iste.
+  Future<void> _handleUnclear() async {
+    final wakeGate = _p.feature('wakeWord') && !_robot.inSession && _chatState == ChatState.idle;
+    final tooSoon = DateTime.now().difference(_lastAskRepeat) < const Duration(seconds: 8);
+    if (_busy || _robot.isSleeping || wakeGate || tooSoon || !_p.feature('askRepeat')) {
+      _voice.resumeAutoListen();
+      return;
+    }
+    _busy = true;
+    _lastAskRepeat = DateTime.now();
+    lastHeard = '(anlaşılamadı)';
+    lastMatchInfo = 'Ses duyuldu ama anlaşılamadı';
+    try {
+      await say(_profiles.pick(_p.conversation.askRepeatPhrases, fallback: 'Seni tam duyamadım, bir daha söyler misin?'),
+          emotion: Emotion.listening);
+    } finally {
+      _busy = false;
+      _voice.resumeAutoListen();
+    }
+  }
+
+  bool _isRepeatRequest(String input, {List<String> extra = const []}) => isRepeatRequest(input, extra: extra);
+  bool _isMoreRequest(String input) => isMoreRequest(input);
+
+  /// Soru-cevap listesinde en iyi eşleşmeyi bulur. Botun adı ("İzcan") hem cümleden hem
+  /// sorulardan çıkarılarak karşılaştırılır: "İzcan bana şaka yap" ile "bana şaka yap" aynıdır.
+  static QaMatch<QaItem>? findQa(BotProfile p, String input, {bool strict = false}) {
+    final names = [...p.conversation.wakeWords, p.botName];
+    String strip(String t) {
+      final r = TextMatcher.stripWakeWord(t, names);
+      return (r == null || TextMatcher.normalize(r).length < 2) ? t : r;
+    }
+    final threshold = strict ? (p.conversation.matchThreshold + 0.1).clamp(0.0, 0.98) : p.conversation.matchThreshold;
+    return bestMatch<QaItem>(strip(input), p.qa.where((q) => q.enabled),
+        (q) => [for (final x in q.questions) strip(x)],
+        threshold: threshold.toDouble());
+  }
+
+  /// "Tekrar et", "ne dedin" gibi bir istek mi?
+  static bool isRepeatRequest(String input, {List<String> extra = const []}) {
+    final n = TextMatcher.normalize(input);
+    if (n.isEmpty || TextMatcher.tokens(n).length > 6) return false;
+    return bestMatch<String>(input, [...repeatPhrases, ...extra], (w) => [w], threshold: 0.8) != null;
+  }
+
+  /// "Bir tane daha", "başka" gibi bir istek mi?
+  static bool isMoreRequest(String input) {
+    if (isRepeatRequest(input)) return false;
+    final n = TextMatcher.normalize(input);
+    if (n.isEmpty || TextMatcher.tokens(n).length > 5) return false;
+    return bestMatch<String>(input, morePhrases, (w) => [w], threshold: 0.84) != null;
   }
 
   Future<void> _process(String text, {required bool fromText}) async {
@@ -225,9 +342,7 @@ class ChatService extends ChangeNotifier {
   /// Soru-cevap listesinde eşleşme arar; bulursa cevap verip true döner.
   Future<bool> _tryQa(String input, {bool strict = false}) async {
     if (!_p.feature('qa')) return false;
-    final threshold = strict ? (_p.conversation.matchThreshold + 0.1).clamp(0.0, 0.98) : _p.conversation.matchThreshold;
-    final match = bestMatch<QaItem>(input, _p.qa.where((q) => q.enabled), (q) => q.questions,
-        threshold: threshold.toDouble());
+    final match = findQa(_p, input, strict: strict);
     if (match == null) return false;
     lastMatchInfo = '"${match.matchedPhrase}" (%${(match.score * 100).round()})';
     stats?.logAnswered(match.item.id);
@@ -237,6 +352,10 @@ class ChatService extends ChangeNotifier {
 
   /// Bir soru-cevap kalemini çalıştırır (cevap + eylem).
   Future<void> runQaItem(QaItem item) async {
+    const repeatable = {'joke', 'fact', 'riddle', 'math', 'quiz', 'guess'};
+    if (repeatable.contains(item.action)) {
+      _rememberRepeatable(item.questions.isNotEmpty ? item.questions.first : item.action, () => runQaItem(item));
+    }
     final emotion = emotionFromName(item.emotion, Emotion.happy);
     final picked = item.answers.isNotEmpty ? _profiles.pick(item.answers) : '';
     String? answer = picked.isEmpty ? null : picked;
@@ -372,24 +491,63 @@ class ChatService extends ChangeNotifier {
   Future<void> _handleIdleState(String normalized, String original) async {
     _chatState = ChatState.idle;
 
-    if (await _tryGuessStart(original)) return;
-    if (await _tryQuizStart(original)) return;
-    if (await _tryTimerRequest(original)) return;
-    if (await _tryQa(original)) return;
-    if (await _trySongRequest(original)) return;
+    // Konuşmanın devamı: "tekrar et", "bir tane daha"
+    if (_lastSpoken.isNotEmpty && _isRepeatRequest(original)) {
+      lastMatchInfo = 'Tekrar istendi';
+      await say(_lastSpoken, emotion: Emotion.happy);
+      return;
+    }
+    final again = _lastRepeatable;
+    if (again != null &&
+        DateTime.now().difference(_lastRepeatableAt) < const Duration(minutes: 3) &&
+        _isMoreRequest(original)) {
+      lastMatchInfo = 'Bir tane daha: $_lastRepeatableName';
+      await again();
+      return;
+    }
 
-    if (_p.feature('scheduleQueries') && await _handleScheduleQueries(normalized, original)) return;
+    if (await _tryAllIntents(normalized, original)) {
+      _pendingFragment = null;
+      return;
+    }
+
+    // Cümle yarıda kesilmiş olabilir: bir önceki anlaşılamayan parçayla birleştirip dene.
+    final frag = _pendingFragment;
+    if (frag != null && DateTime.now().difference(_pendingFragmentAt) < const Duration(seconds: 12)) {
+      final combined = '$frag $original';
+      _pendingFragment = null;
+      if (await _tryAllIntents(TextMatcher.trLower(combined), combined)) {
+        lastMatchInfo = '$lastMatchInfo (iki parça birleştirildi)';
+        return;
+      }
+    }
+    _pendingFragment = original;
+    _pendingFragmentAt = DateTime.now();
 
     lastMatchInfo = 'Eşleşme yok';
     stats?.logUnknown(original);
-    if (_p.feature('fallbackReply') && _p.conversation.fallbacks.isNotEmpty) {
-      await say(_profiles.pick(_p.conversation.fallbacks, fallback: 'Anlayamadım, tekrar söyler misin?'),
+    if (_p.feature('fallbackReply')) {
+      // Her duyulan cümle bir cevap alır; liste boşsa da varsayılan cümle söylenir.
+      await say(_profiles.pick(_p.conversation.fallbacks, fallback: 'Bunu tam anlayamadım. Bir daha, başka sözlerle söyler misin?'),
           emotion: Emotion.confused);
     } else {
       notifyListeners();
       _voice.resumeAutoListen();
     }
   }
+
+  /// Bütün niyetleri sırayla dener; biri cevap verdiyse true.
+  Future<bool> _tryAllIntents(String normalized, String original) async {
+    if (await _tryGuessStart(original)) return true;
+    if (await _tryQuizStart(original)) return true;
+    if (await _tryTimerRequest(original)) return true;
+    if (await _tryQa(original)) return true;
+    if (await _trySongRequest(original)) return true;
+    if (_p.feature('scheduleQueries') && await _handleScheduleQueries(normalized, original)) return true;
+    return false;
+  }
+
+
 
   /// Ders programıyla ilgili sorular ve öğrenci adları. İşlediyse true döner.
   Future<bool> _handleScheduleQueries(String normalized, String original) async {
@@ -758,16 +916,19 @@ class ChatService extends ChangeNotifier {
   int _quizCorrect = 0;
   int _quizTries = 0;
   DateTime _quizLastActivity = DateTime.now();
+  bool _questionRepeated = false;
   bool get inQuiz => _chatState == ChatState.quiz;
 
   Future<bool> _tryQuizStart(String input) async {
     if (!_p.feature('quiz') || _p.games.startWords.isEmpty) return false;
     final norm = TextMatcher.normalize(input);
     if (RegExp(r'\bbilmece').hasMatch(norm)) {
+      _rememberRepeatable('bilmece', () => startQuiz(category: 'Bilmece', count: 1));
       await startQuiz(category: 'Bilmece', count: 1);
       return true;
     }
     if (RegExp(r'\b(matematik|toplama|cikarma|carpma)').hasMatch(norm) && RegExp(r'\b(sor|oyna|yap|yaris)').hasMatch(norm)) {
+      _rememberRepeatable('matematik', () => startQuiz(mathOnly: true));
       await startQuiz(mathOnly: true);
       return true;
     }
@@ -849,14 +1010,18 @@ class ChatService extends ChangeNotifier {
     await _askCurrent();
   }
 
-  Future<void> _askCurrent() async {
-    _quizTries = 0;
+  Future<void> _askCurrent({bool repeat = false}) async {
+    if (!repeat) _quizTries = 0;
+    _questionRepeated = repeat;
     _quizLastActivity = DateTime.now();
     final r = _quizRounds[_quizIndex];
     if (_quizRounds.length > 1) _robot.gameBadge = '${_quizIndex + 1}/${_quizRounds.length} • ✓ $_quizCorrect';
     stats?.event('quizAsked');
-    final prefix = _quizRounds.length > 1 ? '${_quizIndex + 1}. soru: ' : '';
+    final prefix = repeat
+        ? 'Soruyu tekrar ediyorum: '
+        : (_quizRounds.length > 1 ? '${_quizIndex + 1}. soru: ' : '');
     await say('$prefix${r.question}', emotion: Emotion.thinking);
+    _quizLastActivity = DateTime.now(); // süre, soru söylendikten sonra başlasın
   }
 
   bool _isCorrect(_QuizRound r, String input) {
@@ -885,6 +1050,14 @@ class ChatService extends ChangeNotifier {
     final r = _quizRounds[_quizIndex];
     if (_matchesAny(input, g.stopWords)) {
       await _endQuiz(early: true);
+      return;
+    }
+    // "Tekrar et", "soru neydi": soruyu yeniden sor, deneme hakkından düşme.
+    // (Sayı cevabı olan sorularda sayı söylendiyse cevap kabul edilir.)
+    if (!(r.number != null && TextMatcher.parseNumber(input) != null) &&
+        !_isCorrect(r, input) &&
+        _isRepeatRequest(input, extra: g.repeatWords)) {
+      await _askCurrent(repeat: true);
       return;
     }
     if (_isCorrect(r, input)) {
@@ -930,16 +1103,66 @@ class ChatService extends ChangeNotifier {
     await say(text, emotion: ratio >= 0.8 ? Emotion.love : Emotion.happy);
   }
 
-  /// Uzun süre cevap gelmezse oyunu sessizce bitirir.
+  /// Oyunda cevap gelmezse: önce soruyu bir kez tekrarlar, uzun süre etkileşim olmazsa
+  /// oyunu bitirdiğini söyleyerek çıkar. Süreler profilde ayarlanır.
   void _checkQuizTimeout() {
-    if ((_chatState == ChatState.quiz || _chatState == ChatState.guess) &&
-        DateTime.now().difference(_quizLastActivity) > const Duration(seconds: 90)) {
-      _chatState = ChatState.idle;
-      _robot.gameBadge = '';
-      _quizRounds.clear();
-      _guessTarget = null;
-      notifyListeners();
+    if (!inGame) return;
+    // Robot konuşurken, düşünürken ya da biri konuşurken sayma.
+    if (_busy || _voice.state == VoiceState.speaking || _voice.state == VoiceState.thinking || _voice.isHearingSpeech) {
+      return;
     }
+    final g = _p.games;
+    final idle = DateTime.now().difference(_quizLastActivity);
+    if (idle >= Duration(seconds: g.idleExitSec)) {
+      _runExclusive(_exitGameForInactivity);
+      return;
+    }
+    if (g.repeatAfterSec > 0 && !_questionRepeated && idle >= Duration(seconds: g.repeatAfterSec)) {
+      _questionRepeated = true;
+      _runExclusive(() => _chatState == ChatState.quiz ? _askCurrent(repeat: true) : _repeatGuessPrompt());
+    }
+  }
+
+  Future<void> _runExclusive(Future<void> Function() fn) async {
+    if (_busy) return;
+    _busy = true;
+    try {
+      await fn();
+    } catch (e) {
+      debugPrint('Oyun zamanlayıcı hatası: $e');
+    } finally {
+      _busy = false;
+      final q = _queuedText;
+      _queuedText = null;
+      if (q != null) {
+        await _handleVoiceResult(q, fromText: _queuedFromText);
+      } else {
+        _voice.resumeAutoListen();
+      }
+    }
+  }
+
+  Future<void> _exitGameForInactivity() async {
+    if (!inGame) return;
+    final wasGuess = _chatState == ChatState.guess;
+    final target = _guessTarget;
+    _chatState = ChatState.idle;
+    _robot.gameBadge = '';
+    _quizRounds.clear();
+    _guessTarget = null;
+    notifyListeners();
+    await say(
+        wasGuess && target != null
+            ? 'Uzun süredir ses gelmedi, oyunu bitirdim. Tuttuğum sayı $target idi. İstediğin zaman yine oynarız!'
+            : 'Uzun süredir cevap gelmedi, oyunu bitirdim. İstediğin zaman yine oynarız!',
+        emotion: Emotion.wink);
+  }
+
+  Future<void> _repeatGuessPrompt() async {
+    _questionRepeated = true;
+    await say('Aklımdan 1 ile ${_p.games.guessMax} arasında bir sayı tuttum. Hangi sayı olduğunu tahmin et!',
+        emotion: Emotion.wink);
+    _quizLastActivity = DateTime.now();
   }
 
   // ---------- Sayı tahmin oyunu ----------
@@ -967,6 +1190,7 @@ class ChatService extends ChangeNotifier {
     _guessTarget = 1 + _rng.nextInt(max);
     _guessTries = 0;
     _quizLastActivity = DateTime.now();
+    _questionRepeated = false;
     _chatState = ChatState.guess;
     _robot.gameBadge = 'Sayı tahmini';
     stats?.event('quiz');
@@ -992,6 +1216,10 @@ class ChatService extends ChangeNotifier {
       return;
     }
     final n = TextMatcher.parseNumber(input);
+    if (n == null && _isRepeatRequest(input, extra: g.repeatWords)) {
+      await _repeatGuessPrompt();
+      return;
+    }
     if (n == null) {
       await say('Bir sayı söyler misin? 1 ile ${g.guessMax} arasında.', emotion: Emotion.confused);
       return;

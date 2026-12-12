@@ -105,7 +105,8 @@
     "birthdays": true,
     "noiseWarning": false,
     "noticeBoard": false,
-    "idleExpressions": true
+    "idleExpressions": true,
+    "askRepeat": true
   },
   "conversation": {
     "greetings": [
@@ -185,7 +186,17 @@
       "Süre doldu!",
       "Dikkat, süre bitti!"
     ],
-    "unknownLogIgnore": []
+    "unknownLogIgnore": [],
+    "micAdaptive": true,
+    "silenceMs": 1800,
+    "maxListenSec": 20,
+    "noiseSuppress": false,
+    "voicePitch": 1.0,
+    "askRepeatPhrases": [
+      "Seni tam duyamadım, bir daha söyler misin?",
+      "Bir kez daha, biraz yavaş söyler misin?",
+      "Hmm, kaçırdım. Tekrar eder misin?"
+    ]
   },
   "announcements": [
     {
@@ -663,7 +674,9 @@
         "Merhaba",
         "Selam",
         "Merhaba İzcan",
-        "Selam İzcan"
+        "Selam İzcan",
+        "Merhabalar",
+        "Selamlar"
       ],
       "answers": [
         "Merhaba!",
@@ -757,7 +770,9 @@
         "Nasılsın",
         "Naber",
         "Ne haber",
-        "Nasıl gidiyor"
+        "Nasıl gidiyor",
+        "Nasılsın İzcan",
+        "İyi misin"
       ],
       "answers": [
         "Çok iyiyim, teşekkür ederim! Sen nasılsın?",
@@ -788,7 +803,10 @@
       "questions": [
         "Teşekkür ederim",
         "Teşekkürler",
-        "Sağ ol"
+        "Sağ ol",
+        "Sağ olasın",
+        "Çok teşekkürler",
+        "Teşekkür ederim İzcan"
       ],
       "answers": [
         "Rica ederim!",
@@ -803,7 +821,8 @@
       "category": "Ek (isteğe bağlı)",
       "questions": [
         "Saat kaç",
-        "Şu an saat kaç"
+        "Şu an saat kaç",
+        "Saat kaç oldu"
       ],
       "answers": [
         "Saat {saat}."
@@ -817,7 +836,8 @@
       "category": "Ek (isteğe bağlı)",
       "questions": [
         "Bugün günlerden ne",
-        "Bugün hangi gün"
+        "Bugün hangi gün",
+        "Bugün ne günü"
       ],
       "answers": [
         "Bugün {gün}."
@@ -832,7 +852,12 @@
       "questions": [
         "Şaka yap",
         "Bana bir şaka yap",
-        "Fıkra anlat"
+        "Fıkra anlat",
+        "Şaka anlat",
+        "Bana bir şaka anlat",
+        "Fıkra anlatır mısın",
+        "Komik bir şey söyle",
+        "Beni güldür"
       ],
       "answers": [],
       "action": "joke",
@@ -845,7 +870,10 @@
       "questions": [
         "Şarkıyı durdur",
         "Müziği kapat",
-        "Sus"
+        "Sus",
+        "Müziği durdur",
+        "Şarkıyı kapat",
+        "Müziği kes"
       ],
       "answers": [
         "Tamam, durduruyorum."
@@ -1195,6 +1223,19 @@
     ],
     "endPhrases": [
       "{toplam} sorudan {dogru} tanesini bildin. Çok güzel oynadın!"
+    ],
+    "repeatAfterSec": 20,
+    "idleExitSec": 90,
+    "repeatWords": [
+      "tekrar et",
+      "tekrar söyle",
+      "soruyu tekrarla",
+      "bir daha söyle",
+      "ne dedin",
+      "anlamadım",
+      "duyamadım",
+      "soru neydi",
+      "soruyu tekrar et"
     ]
   },
   "specialDays": [

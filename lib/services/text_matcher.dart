@@ -73,6 +73,25 @@ class TextMatcher {
   static List<String> tokens(String normalized) =>
       normalized.isEmpty ? const [] : normalized.split(' ');
 
+  /// Aynı anlama gelen sık kelimeler tek biçime çevrilir (karşılaştırmadan önce, iki tarafa da).
+  /// Böylece "müziği kapat" ile "şarkıyı durdur", "fıkra" ile "şaka" eşleşir.
+  static const Map<String, String> synonyms = {
+    'fikra': 'saka', 'fikrasi': 'sakasi', 'espri': 'saka',
+    'muzik': 'sarki', 'muzigi': 'sarkiyi', 'muzigin': 'sarkinin', 'muzikler': 'sarkilar',
+    'kapat': 'durdur', 'kapatir': 'durdurur', 'sustur': 'durdur', 'kes': 'durdur',
+    'isim': 'ad', 'ismin': 'adin', 'ismi': 'adi', 'isminiz': 'adiniz',
+    'selamlar': 'selam', 'merhabalar': 'merhaba', 'slm': 'selam', 'mrb': 'merhaba',
+    'tesekkurler': 'tesekkur', 'sagol': 'sag', 'sagolun': 'sag', 'olasin': 'ol',
+    'hoscakal': 'hosca kal', 'baybay': 'bay bay',
+    'mi': 'mi', 'mu': 'mi', 'misin': 'misin', 'musun': 'misin',
+  };
+
+  /// Normalize edilmiş metne eş anlamlı dönüşümünü uygular.
+  static String canonical(String normalized) {
+    if (normalized.isEmpty) return normalized;
+    return tokens(normalized).map((t) => synonyms[t] ?? t).join(' ');
+  }
+
   static int levenshtein(String a, String b) {
     if (a == b) return 0;
     if (a.isEmpty) return b.length;
@@ -179,12 +198,12 @@ class QaMatch<T> {
 /// Bir listede en iyi eşleşmeyi bulur.
 QaMatch<T>? bestMatch<T>(String rawInput, Iterable<T> items, List<String> Function(T) phrasesOf,
     {double threshold = 0.72}) {
-  final input = TextMatcher.normalize(rawInput);
+  final input = TextMatcher.canonical(TextMatcher.normalize(rawInput));
   if (input.isEmpty) return null;
   QaMatch<T>? best;
   for (final item in items) {
     for (final phrase in phrasesOf(item)) {
-      final p = TextMatcher.normalize(phrase);
+      final p = TextMatcher.canonical(TextMatcher.normalize(phrase));
       if (p.isEmpty) continue;
       final s = TextMatcher.similarity(input, p);
       if (best == null || s > best.score) {

@@ -32,6 +32,8 @@ const List<FeatureInfo> allFeatures = [
       'Sadece adı söylenince (ör. "İzcan, ...") cevap verir. Kalabalık ve gürültülü yerler için.', false),
   FeatureInfo('fallbackReply', 'Anlamayınca cevap ver',
       'Hiçbir şey eşleşmezse "anlayamadım" gibi bir cevap verir. Gürültülü yerde kapatılabilir.', true),
+  FeatureInfo('askRepeat', 'Duyup anlayamayınca tekrar iste',
+      'Biri konuştu ama ne dediği çıkarılamadıysa "Bir daha söyler misin?" der. Böylece çocuk cevapsız kalmaz.', true),
   FeatureInfo('announcements', 'Zamanlı duyurular',
       'Belirlenen saatlerde duyuru yapar veya şarkı çalar.', true),
   FeatureInfo('music', 'Müzik / şarkı',
@@ -259,6 +261,24 @@ class ConversationSettings {
   List<String> timerEndPhrases;
   List<String> unknownLogIgnore;
 
+  /// Mikrofon eşiğini ortam gürültüsüne göre kendiliğinden ayarla.
+  bool micAdaptive;
+
+  /// Konuşma bitti sayılması için gereken sessizlik (milisaniye).
+  int silenceMs;
+
+  /// Tek seferde en uzun dinleme (saniye).
+  int maxListenSec;
+
+  /// Cihazın gürültü azaltmasını kullan (bazı tabletlerde sesi bozar).
+  bool noiseSuppress;
+
+  /// Konuşma sesinin perdesi (1.0 = modelin kendi sesi, büyüdükçe daha ince ve sevimli).
+  double voicePitch;
+
+  /// Konuşma duyulup anlaşılamadığında söylenenler.
+  List<String> askRepeatPhrases;
+
   ConversationSettings({
     List<String>? greetings,
     List<String>? fallbacks,
@@ -279,7 +299,15 @@ class ConversationSettings {
     List<String>? timerStartReplies,
     List<String>? timerEndPhrases,
     List<String>? unknownLogIgnore,
-  })  : facts = facts ?? [],
+    this.micAdaptive = true,
+    this.silenceMs = 1500,
+    this.maxListenSec = 20,
+    this.noiseSuppress = false,
+    this.voicePitch = 1.0,
+    List<String>? askRepeatPhrases,
+  })  : askRepeatPhrases = askRepeatPhrases ??
+            ['Seni tam duyamadım, bir daha söyler misin?', 'Bir daha söyler misin? Bu sefer biraz daha yüksek sesle.'],
+        facts = facts ?? [],
         factIntros = factIntros ?? [],
         touchReactions = touchReactions ?? [],
         timerStartReplies = timerStartReplies ?? [],
@@ -313,6 +341,12 @@ class ConversationSettings {
         'timerStartReplies': timerStartReplies,
         'timerEndPhrases': timerEndPhrases,
         'unknownLogIgnore': unknownLogIgnore,
+        'micAdaptive': micAdaptive,
+        'silenceMs': silenceMs,
+        'maxListenSec': maxListenSec,
+        'noiseSuppress': noiseSuppress,
+        'voicePitch': voicePitch,
+        'askRepeatPhrases': askRepeatPhrases,
       };
 
   factory ConversationSettings.fromJson(Map<String, dynamic>? j) {
@@ -337,6 +371,12 @@ class ConversationSettings {
       timerStartReplies: _strList(j['timerStartReplies']),
       timerEndPhrases: _strList(j['timerEndPhrases']),
       unknownLogIgnore: _strList(j['unknownLogIgnore']),
+      micAdaptive: _b(j['micAdaptive'], true),
+      silenceMs: _i(j['silenceMs'], 1500).clamp(600, 4000),
+      maxListenSec: _i(j['maxListenSec'], 20).clamp(8, 60),
+      noiseSuppress: _b(j['noiseSuppress'], false),
+      voicePitch: _d(j['voicePitch'], 1.0).clamp(0.8, 1.3),
+      askRepeatPhrases: j['askRepeatPhrases'] is List ? _strList(j['askRepeatPhrases']) : null,
     );
   }
 }
@@ -657,6 +697,15 @@ class GameSettings {
   List<String> wrongReplies;
   List<String> endPhrases; // {dogru} {toplam}
 
+  /// Cevap gelmezse soru kaç saniye sonra bir kez tekrarlansın (0 = tekrarlama).
+  int repeatAfterSec;
+
+  /// Hiç etkileşim olmazsa oyundan kaç saniye sonra çıkılsın.
+  int idleExitSec;
+
+  /// "Soruyu tekrar et" anlamına gelen sözler.
+  List<String> repeatWords;
+
   GameSettings({
     this.quizLength = 5,
     this.includeMath = true,
@@ -669,7 +718,12 @@ class GameSettings {
     List<String>? correctReplies,
     List<String>? wrongReplies,
     List<String>? endPhrases,
-  })  : mathOps = mathOps ?? ['+', '-'],
+    this.repeatAfterSec = 20,
+    this.idleExitSec = 60,
+    List<String>? repeatWords,
+  })  : repeatWords = repeatWords ??
+            ['tekrar et', 'tekrar söyle', 'soruyu tekrarla', 'bir daha söyle', 'ne dedin', 'anlamadım', 'duyamadım', 'soru neydi'],
+        mathOps = mathOps ?? ['+', '-'],
         startWords = startWords ?? ['yarışma yapalım', 'oyun oynayalım', 'bana soru sor', 'yarışalım'],
         stopWords = stopWords ?? ['yeter', 'bitir', 'oyunu bitir', 'dur', 'oynamak istemiyorum'],
         passWords = passWords ?? ['bilmiyorum', 'pas', 'söyle', 'cevabı söyle'],
@@ -689,6 +743,9 @@ class GameSettings {
         'correctReplies': correctReplies,
         'wrongReplies': wrongReplies,
         'endPhrases': endPhrases,
+        'repeatAfterSec': repeatAfterSec,
+        'idleExitSec': idleExitSec,
+        'repeatWords': repeatWords,
       };
 
   factory GameSettings.fromJson(Map<String, dynamic>? j) {
@@ -706,6 +763,9 @@ class GameSettings {
       correctReplies: opt('correctReplies'),
       wrongReplies: opt('wrongReplies'),
       endPhrases: opt('endPhrases'),
+      repeatAfterSec: _i(j['repeatAfterSec'], 20).clamp(0, 120),
+      idleExitSec: _i(j['idleExitSec'], 60).clamp(20, 600),
+      repeatWords: opt('repeatWords'),
     );
   }
 }

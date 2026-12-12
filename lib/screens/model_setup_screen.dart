@@ -5,7 +5,11 @@ import '../services/model_service.dart';
 class ModelSetupScreen extends StatefulWidget {
   final VoidCallback onComplete;
 
-  const ModelSetupScreen({super.key, required this.onComplete});
+  /// Güncellemeden önce kurulu olan modeller. Verilirse "kurulu seslerle devam et" seçeneği çıkar.
+  final String? keepTts;
+  final String? keepStt;
+
+  const ModelSetupScreen({super.key, required this.onComplete, this.keepTts, this.keepStt});
 
   @override
   State<ModelSetupScreen> createState() => _ModelSetupScreenState();
@@ -133,9 +137,11 @@ class _ModelSetupScreenState extends State<ModelSetupScreen> {
 
                   if (!_downloadStarted) ...[
                     Text(
-                      'Robotun konuşabilmesi ve sizi anlayabilmesi için Türkçe ses modelleri kurulacak.\n'
-                      'En iyi modeller seçili geldi; kurulum bitince kendiliğinden etkinleşir.\n'
-                      'Toplam boyut: ~${_totalMb(modelService)} MB',
+                      (widget.keepTts != null
+                              ? 'Daha iyi ses modelleri var: çocukları daha iyi anlayan ses tanıma ve daha sevimli bir ses.\n'
+                              : 'Robotun konuşabilmesi ve sizi anlayabilmesi için Türkçe ses modelleri kurulacak.\n') +
+                          'En iyi modeller seçili geldi; kurulum bitince kendiliğinden etkinleşir.\n'
+                          'Toplam boyut: ~${_totalMb(modelService)} MB',
                       textAlign: TextAlign.center,
                       style: const TextStyle(color: Colors.white70, fontSize: 16, height: 1.5),
                     ),
@@ -276,8 +282,22 @@ class _ModelSetupScreenState extends State<ModelSetupScreen> {
 
                   const SizedBox(height: 32),
 
+                  // Kurulu modellerle devam
+                  if (!_downloadStarted && widget.keepTts != null && widget.keepStt != null)
+                    TextButton(
+                      onPressed: () {
+                        modelService.setActiveTts(widget.keepTts!);
+                        modelService.setActiveStt(widget.keepStt!);
+                        widget.onComplete();
+                      },
+                      child: const Text(
+                        'Şimdilik kurulu seslerle devam et',
+                        style: TextStyle(color: Colors.white70, fontSize: 15),
+                      ),
+                    ),
+
                   // Skip button
-                  if (!_downloadComplete)
+                  if (!_downloadComplete && widget.keepTts == null)
                     TextButton(
                       onPressed: widget.onComplete,
                       child: const Text(

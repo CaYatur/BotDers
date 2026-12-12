@@ -75,6 +75,30 @@ class _GamesScreenState extends State<GamesScreen> {
               profiles.touch();
             },
           ),
+          LabeledSlider(
+            label: 'Cevap gelmezse soruyu tekrarla',
+            value: g.repeatAfterSec.toDouble(),
+            min: 0,
+            max: 120,
+            divisions: 24,
+            format: (v) => v < 1 ? 'kapalı' : '${v.round()} sn sonra',
+            onChanged: (v) {
+              g.repeatAfterSec = v.round();
+              profiles.touch();
+            },
+          ),
+          LabeledSlider(
+            label: 'Kimse oynamazsa oyundan çık',
+            value: g.idleExitSec.toDouble(),
+            min: 20,
+            max: 600,
+            divisions: 58,
+            format: (v) => v < 60 ? '${v.round()} sn' : '${(v / 60).toStringAsFixed(v % 60 == 0 ? 0 : 1)} dk',
+            onChanged: (v) {
+              g.idleExitSec = v.round();
+              profiles.touch();
+            },
+          ),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             title: const Text('Araya matematik soruları kat'),
@@ -148,6 +172,11 @@ class _GamesScreenState extends State<GamesScreen> {
           }),
           LinesField(label: 'Oyunu bitiren sözler', lines: g.stopWords, minLines: 2, hint: 'Her satıra bir tane.', onChanged: (l) {
             g.stopWords = l;
+            profiles.touch();
+          }),
+          LinesField(label: 'Soruyu tekrar ettiren sözler', lines: g.repeatWords, minLines: 2, hint: 'Örn. "tekrar et", "anlamadım". Deneme hakkından sayılmaz.',
+              onChanged: (l) {
+            g.repeatWords = l;
             profiles.touch();
           }),
           LinesField(label: '"Bilmiyorum" sözleri', lines: g.passWords, minLines: 2, hint: 'Söylenince doğru cevabı açıklar.',

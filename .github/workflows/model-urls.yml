@@ -1,0 +1,24 @@
+name: Model adresleri
+
+on:
+  pull_request:
+    paths:
+      - 'lib/services/model_service.dart'
+      - '.github/workflows/model-urls.yml'
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: İndirme adreslerine ulaşılıyor mu
+        run: |
+          set -e
+          fail=0
+          for u in $(grep -oE "https://(huggingface\.co|github\.com)/[^']+" lib/services/model_service.dart | sort -u); do
+            code=$(curl -sIL -o /dev/null -w '%{http_code}' "$u")
+            echo "$code $u"
+            if [ "$code" != "200" ]; then fail=1; fi
+          done
+          exit $fail

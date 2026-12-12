@@ -219,25 +219,91 @@ class _ConversationScreenState extends State<ConversationScreen> {
           ],
         ),
         SectionCard(
+          title: 'Duyup anlayamayınca',
+          subtitle: '"Duyup anlayamayınca tekrar iste" özelliği açıksa, konuşma duyulup yazıya dökülemediğinde bunlardan birini söyler.',
+          icon: Icons.replay,
+          children: [
+            LinesField(label: 'Tekrar isteme cümleleri', lines: c.askRepeatPhrases, minLines: 2, onChanged: (l) {
+              c.askRepeatPhrases = l;
+              profiles.touch();
+            }),
+          ],
+        ),
+        SectionCard(
           title: 'Dinleme ve anlama',
           icon: Icons.hearing,
           children: [
-            LabeledSlider(
-              label: 'Mikrofon eşiği',
-              value: c.micThresholdDb,
-              min: -50,
-              max: -10,
-              divisions: 40,
-              format: (v) => '${v.round()} dB',
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Ortam gürültüsüne göre otomatik ayarla'),
+              subtitle: const Text('Önerilir. Robot ortamdaki sesi ölçer ve konuşmayı ondan ayırır.'),
+              value: c.micAdaptive,
               onChanged: (v) {
-                c.micThresholdDb = v;
+                c.micAdaptive = v;
+                profiles.touch();
+              },
+            ),
+            if (c.micAdaptive)
+              Text(
+                'Ortam gürültüsü: ${voice.noiseFloorDb.round()} dB, konuşma eşiği: ${voice.effectiveThresholdDb.round()} dB',
+                style: const TextStyle(color: Colors.black54, fontSize: 13),
+              )
+            else ...[
+              LabeledSlider(
+                label: 'Mikrofon eşiği',
+                value: c.micThresholdDb,
+                min: -50,
+                max: -10,
+                divisions: 40,
+                format: (v) => '${v.round()} dB',
+                onChanged: (v) {
+                  c.micThresholdDb = v;
+                  profiles.touch();
+                },
+              ),
+              const Text(
+                'Gürültülü koridorda eşiği yükseltin (örn. -22). Robot uzaktaki sesleri de alıyorsa yükseltin, '
+                'yakından konuşulduğunda bile duymuyorsa düşürün.',
+                style: TextStyle(color: Colors.black54, fontSize: 13),
+              ),
+            ],
+            LabeledSlider(
+              label: 'Susunca bekleme',
+              value: c.silenceMs.toDouble(),
+              min: 600,
+              max: 4000,
+              divisions: 34,
+              format: (v) => '${(v / 1000).toStringAsFixed(1)} sn',
+              onChanged: (v) {
+                c.silenceMs = v.round();
                 profiles.touch();
               },
             ),
             const Text(
-              'Gürültülü koridorda eşiği yükseltin (örn. -22). Robot uzaktaki sesleri de alıyorsa yükseltin, '
-              'yakından konuşulduğunda bile duymuyorsa düşürün.',
+              'Çocuklar cümle arasında duraksıyorsa bu süreyi uzatın; robot sözü kesmeden bekler.',
               style: TextStyle(color: Colors.black54, fontSize: 13),
+            ),
+            LabeledSlider(
+              label: 'En uzun dinleme',
+              value: c.maxListenSec.toDouble(),
+              min: 8,
+              max: 60,
+              divisions: 52,
+              format: (v) => '${v.round()} sn',
+              onChanged: (v) {
+                c.maxListenSec = v.round();
+                profiles.touch();
+              },
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Gürültü bastırma'),
+              subtitle: const Text('Çok gürültülü yerlerde açın. Bazı tabletlerde sesi boğabilir.'),
+              value: c.noiseSuppress,
+              onChanged: (v) {
+                c.noiseSuppress = v;
+                profiles.touch();
+              },
             ),
             const SizedBox(height: 6),
             Row(children: [
@@ -296,6 +362,18 @@ class _ConversationScreenState extends State<ConversationScreen> {
             onChanged: (v) {
               voice.ttsSpeed = v;
               context.read<StorageService>().setTtsSpeed(v);
+            },
+          ),
+          LabeledSlider(
+            label: 'Ses inceliği (perde)',
+            value: c.voicePitch,
+            min: 0.8,
+            max: 1.3,
+            divisions: 25,
+            format: (v) => v < 0.97 ? 'kalın ×${v.toStringAsFixed(2)}' : (v > 1.03 ? 'ince ×${v.toStringAsFixed(2)}' : 'doğal'),
+            onChanged: (v) {
+              c.voicePitch = v;
+              profiles.touch();
             },
           ),
           const SizedBox(height: 6),

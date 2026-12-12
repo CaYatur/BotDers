@@ -26,6 +26,12 @@ class RobotFace extends StatefulWidget {
   /// Gözlerin bakacağı nokta (-1..1). null ise robot kendi kendine etrafa bakar.
   final Offset? Function()? gazeTarget;
 
+  /// Ekranın altında altyazı vb. için yüze girilmeyecek alan (piksel).
+  final double bottomReserve;
+
+  /// Ekranın üstünde saat vb. için yüze girilmeyecek alan (piksel).
+  final double topReserve;
+
   const RobotFace({
     super.key,
     required this.config,
@@ -35,6 +41,8 @@ class RobotFace extends StatefulWidget {
     this.listening = false,
     this.party = false,
     this.gazeTarget,
+    this.bottomReserve = 0,
+    this.topReserve = 0,
   });
 
   @override
@@ -154,6 +162,8 @@ class _RobotFaceState extends State<RobotFace> with SingleTickerProviderStateMix
           emotion: widget.emotion,
           listening: widget.listening,
           party: widget.party,
+          bottomReserve: widget.bottomReserve,
+          topReserve: widget.topReserve,
         ),
         child: const SizedBox.expand(),
       ),
@@ -167,6 +177,8 @@ class RobotFacePainter extends CustomPainter {
   final Emotion emotion;
   final bool listening;
   final bool party;
+  final double bottomReserve;
+  final double topReserve;
 
   RobotFacePainter({
     required this.anim,
@@ -174,6 +186,8 @@ class RobotFacePainter extends CustomPainter {
     required this.emotion,
     required this.listening,
     this.party = false,
+    this.bottomReserve = 0,
+    this.topReserve = 0,
   }) : super(repaint: anim);
 
   Color get _eye => anim.eyeColor ?? config.eyeColor;
@@ -199,15 +213,15 @@ class RobotFacePainter extends CustomPainter {
       _drawParticles(canvas, size, t, 'confetti', Colors.white, 0.45, 1);
     }
 
-    // Yerleşim: yüzü büyüt / küçült / kaydır
+    // Yerleşim: yüz, ekranın güvenli alanındaki bir kutuya çizilir; böylece hiçbir ekranda
+    // taşmaz, dinleme göstergesine ve altyazıya girmez.
+    final layout = FaceLayout.compute(size, c, bottomReserve: bottomReserve, topReserve: topReserve);
+    final box = layout.face;
     canvas.save();
-    if (c.faceScale != 1 || c.faceOffsetX != 0 || c.faceOffsetY != 0) {
-      canvas.translate(w / 2 + c.faceOffsetX * w, h / 2 + c.faceOffsetY * h);
-      canvas.scale(c.faceScale);
-      canvas.translate(-w / 2, -h / 2);
-    }
-
-    // Yüz ölçüsü: yatay tablette yüksekliğe göre, dikeyde genişliğe göre sınırla
+    canvas.translate(box.left, box.top);
+    final fsize = box.size;
+    {
+    final w = fsize.width, h = fsize.height;
     final unit = math.min(w, h * 1.7);
     final fx = (w - unit) / 2; // yüzü ortala
     double X(double r) => fx + r * unit;
@@ -253,9 +267,9 @@ class RobotFacePainter extends CustomPainter {
         final glowPaint = Paint()
           ..imageFilter = ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma, tileMode: TileMode.decal)
           ..color = Colors.white.withValues(alpha: (0.35 + c.glowStrength * 0.55).clamp(0.0, 1.0));
-        _drawEye(canvas, spec, size, glowPaint);
+        _drawEye(canvas, spec, fsize, glowPaint);
       }
-      _drawEye(canvas, spec, size, null);
+      _drawEye(canvas, spec, fsize, null);
     }
 
     // Kaşlar
@@ -301,20 +315,24 @@ class RobotFacePainter extends CustomPainter {
 
     // Ağız
     final speech = anim.mouth;
-    final mouthOpen = math.max(pose.mouthOpen * (emotion == Emotion.laughing ? (0.6 + 0.4 * math.sin(t * 14).abs()) : 1), speech);
-    _drawMouth(canvas, size, unit, fx, mouthOpen, speech, pose.mouthCurve, bob);
+    final talk = speech * c.mouthTalk;
+    final mouthOpen = math.max(
+        math.max(pose.mouthOpen * (emotion == Emotion.laughing ? (0.6 + 0.4 * math.sin(t * 14).abs()) : 1), talk),
+        c.mouthRestOpen);
+    _drawMouth(canvas, fsize, unit, fx, mouthOpen.clamp(0.0, 1.0), talk.clamp(0.0, 1.0), pose.mouthCurve * c.mouthSmile, bob);
 
     // Süslemeler
-    _drawExtras(canvas, size, unit, leftC, rightC, eyeW, eyeH);
+    _drawExtras(canvas, fsize, unit, leftC, rightC, eyeW, eyeH);
 
     // Aksesuar
     final acc = party && c.specialDayParty ? 'partyHat' : c.accessory;
     if (acc != 'none') _drawAccessory(canvas, acc, leftC, rightC, eyeW, eyeH, unit, h);
 
+    }
     canvas.restore(); // yerleşim
 
-    // Dinleme göstergesi
-    if (listening) _drawListening(canvas, size, unit);
+    // Dinleme göstergesi (yüzün altındaki kendi şeridinde)
+    if (listening) _drawListening(canvas, layout.indicator);
 
     if (c.scanlines) {
       final sp = Paint()..color = Colors.black.withValues(alpha: 0.13);
@@ -763,39 +781,67 @@ class RobotFacePainter extends CustomPainter {
     if (c.mouthStyle == 'none') return;
     final w = size.width, h = size.height;
     final mw = c.mouthWidth * unit;
-    final cx = w / 2;
+    final cx = w / 2 + c.mouthOffsetX * w;
     final cy = c.mouthY * h + bob;
     final th = math.max(3.0, c.mouthThickness * h);
     final left = cx - mw / 2, right = cx + mw / 2;
+    // Ağzın aşağı inebileceği en çok yer: yüz kutusunun alt kenarı. Böylece ağız açılınca
+    // ekrandan, dinleme göstergesinden ya da altyazıdan taşmaz.
+    final room = math.max(th, h - cy - th);
+    final depthK = c.mouthDepth;
 
     final mouthColor = _tint(c.mouthColor);
+    if (c.mouthGlow && c.glow) {
+      canvas.saveLayer(null, Paint()
+        ..imageFilter = ui.ImageFilter.blur(sigmaX: th * 1.2, sigmaY: th * 1.2, tileMode: TileMode.decal)
+        ..color = Colors.white.withValues(alpha: 0.6));
+      _drawMouthShape(canvas, c.mouthStyle, cx, cy, mw, th, left, right, open, speech, curve, room, depthK,
+          mouthColor, null);
+      canvas.restore();
+    }
+    _drawMouthShape(canvas, c.mouthStyle, cx, cy, mw, th, left, right, open, speech, curve, room, depthK,
+        mouthColor, c.mouthAutoInner ? Color.lerp(c.bgBottom, Colors.black, 0.55)! : c.mouthInnerColor);
+  }
+
+  void _drawMouthShape(Canvas canvas, String style, double cx, double cy, double mw, double th, double left,
+      double right, double open, double speech, double curve, double room, double depthK, Color mouthColor,
+      Color? innerColor) {
+    final c = config;
     final stroke = Paint()
       ..color = mouthColor
       ..style = PaintingStyle.stroke
       ..strokeWidth = th
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
-    final inner = Paint()..color = Color.lerp(c.bgBottom, Colors.black, 0.55)!;
+    final inner = Paint()..color = innerColor ?? mouthColor;
+    // Parlama katmanında yalnız çizgiler çizilir
+    final fillInner = innerColor != null;
+    double cap(double v) => math.min(v, room);
 
-    switch (c.mouthStyle) {
+    switch (style) {
       case 'line':
         if (open < 0.08) {
-          canvas.drawLine(Offset(left, cy), Offset(right, cy), stroke);
+          final bend = curve * mw * 0.12;
+          final path = Path()
+            ..moveTo(left, cy - bend * 0.3)
+            ..quadraticBezierTo(cx, cy + bend, right, cy - bend * 0.3);
+          canvas.drawPath(path, stroke);
         } else {
+          final hgt = cap(th + open * mw * 0.3 * depthK);
           final r = RRect.fromRectAndRadius(
-            Rect.fromCenter(center: Offset(cx, cy), width: mw, height: th + open * mw * 0.35),
-            Radius.circular(th),
+            Rect.fromLTWH(left, cy - th / 2, mw, hgt),
+            Radius.circular(math.min(hgt, mw) / 2),
           );
-          canvas.drawRRect(r, inner);
+          if (fillInner) canvas.drawRRect(r, inner);
           canvas.drawRRect(r, stroke);
         }
         break;
 
       case 'open':
         final ow = mw * (0.35 + open * 0.25);
-        final oh = mw * (0.12 + open * 0.38);
+        final oh = math.min(mw * (0.12 + open * 0.38) * depthK, room * 2);
         final r = Rect.fromCenter(center: Offset(cx, cy), width: ow, height: oh);
-        canvas.drawOval(r, inner);
+        if (fillInner) canvas.drawOval(r, inner);
         canvas.drawOval(r, stroke);
         break;
 
@@ -810,9 +856,9 @@ class RobotFacePainter extends CustomPainter {
           final shape = 1 - rel * rel; // ortası yüksek
           final wobble = 0.55 + 0.45 * math.sin(anim.t * 11 + i * 1.7).abs();
           final base = th * 0.9;
-          final speak = speech * mw * 0.32 * (0.35 + shape * 0.65) * wobble;
+          final speak = speech * mw * 0.32 * depthK * (0.35 + shape * 0.65) * wobble;
           final idleCurve = -curve * rel * rel * mw * 0.08; // gülümseme kavisi
-          final bh = base + speak + (open - speech).clamp(0.0, 1.0) * mw * 0.2 * shape;
+          final bh = math.min(base + speak + (open - speech).clamp(0.0, 1.0) * mw * 0.2 * depthK * shape, room * 2);
           canvas.drawRRect(
             RRect.fromRectAndRadius(
               Rect.fromCenter(center: Offset(x, cy + idleCurve), width: bw, height: bh),
@@ -825,12 +871,12 @@ class RobotFacePainter extends CustomPainter {
 
       case 'wave':
         final path = Path();
-        final amp = th * 0.4 + open * mw * 0.12;
+        final amp = math.min(th * 0.4 + open * mw * 0.12 * depthK, room);
         for (int i = 0; i <= 60; i++) {
           final p = i / 60;
           final x = left + p * mw;
           final env = math.sin(p * math.pi);
-          final smileY = -curve * (1 - math.pow(2 * p - 1, 2)) * mw * 0.12 * -1;
+          final smileY = curve * (1 - math.pow(2 * p - 1, 2)) * mw * 0.12;
           final y = cy + smileY + math.sin(p * math.pi * 6 + anim.t * 9) * amp * env;
           if (i == 0) {
             path.moveTo(x, y);
@@ -843,13 +889,15 @@ class RobotFacePainter extends CustomPainter {
 
       case 'cat':
         final s = mw * 0.5;
+        final dip = s * 0.45 * (0.4 + curve.abs() * 0.6);
         final path = Path()
           ..moveTo(cx - s, cy - s * 0.12)
-          ..quadraticBezierTo(cx - s * 0.5, cy + s * 0.45 * (0.4 + curve.abs() * 0.6), cx, cy)
-          ..quadraticBezierTo(cx + s * 0.5, cy + s * 0.45 * (0.4 + curve.abs() * 0.6), cx + s, cy - s * 0.12);
+          ..quadraticBezierTo(cx - s * 0.5, cy + dip, cx, cy)
+          ..quadraticBezierTo(cx + s * 0.5, cy + dip, cx + s, cy - s * 0.12);
         if (open > 0.08) {
-          final r = Rect.fromCenter(center: Offset(cx, cy + s * 0.32 + open * s * 0.2), width: s * 0.7, height: s * 0.25 + open * s * 0.6);
-          canvas.drawOval(r, inner);
+          final oh = math.min(s * 0.25 + open * s * 0.6 * depthK, room);
+          final r = Rect.fromLTWH(cx - s * 0.35, cy + s * 0.15, s * 0.7, oh);
+          if (fillInner) canvas.drawOval(r, inner);
           canvas.drawOval(r, stroke..strokeWidth = th * 0.8);
           stroke.strokeWidth = th;
         }
@@ -859,29 +907,37 @@ class RobotFacePainter extends CustomPainter {
       case 'smile':
       default:
         final bend = curve * mw * 0.28;
+        final yEnd = cy - bend * 0.25;
         if (open < 0.08) {
           final path = Path()
-            ..moveTo(left, cy - bend * 0.25)
-            ..quadraticBezierTo(cx, cy + bend, right, cy - bend * 0.25);
+            ..moveTo(left, yEnd)
+            ..quadraticBezierTo(cx, cy + bend, right, yEnd);
           canvas.drawPath(path, stroke);
         } else {
-          final topBend = bend * 0.35;
-          final depth = open * mw * 0.42;
-          final l = left + mw * 0.06 * open, r = right - mw * 0.06 * open;
+          // Üst dudak hafif kavisli, alt kısım yuvarlak "D" biçiminde; derinlik yüz kutusuyla sınırlı
+          final l = left + mw * 0.05 * open, r = right - mw * 0.05 * open;
+          final topMid = yEnd + (bend * 0.35 + bend * 0.25) * 0.5;
+          final want = math.max(topMid + th * 1.5, cy + bend * 0.5 + open * mw * 0.32 * depthK);
+          final bottom = math.min(want, cy + room);
+          final ctrl = yEnd + (bottom - yEnd) / 0.75;
           final path = Path()
-            ..moveTo(l, cy - bend * 0.25)
-            ..quadraticBezierTo(cx, cy + topBend, r, cy - bend * 0.25)
-            ..quadraticBezierTo(cx, cy + math.max(topBend + 4, bend) + depth * 1.6, l, cy - bend * 0.25)
+            ..moveTo(l, yEnd)
+            ..quadraticBezierTo(cx, cy + bend * 0.35, r, yEnd)
+            ..cubicTo(r - (r - l) * 0.02, ctrl, l + (r - l) * 0.02, ctrl, l, yEnd)
             ..close();
-          canvas.drawPath(path, inner);
-          // Dil
-          canvas.save();
-          canvas.clipPath(path);
-          canvas.drawOval(
-            Rect.fromCenter(center: Offset(cx, cy + math.max(topBend, bend) + depth * 0.9), width: mw * 0.45, height: depth * 0.9),
-            Paint()..color = const Color(0xFFFF6F91).withValues(alpha: 0.85),
-          );
-          canvas.restore();
+          if (fillInner) {
+            canvas.drawPath(path, inner);
+            if (c.mouthTongue && bottom - topMid > th * 2.5) {
+              final mouthH = bottom - topMid;
+              canvas.save();
+              canvas.clipPath(path);
+              canvas.drawOval(
+                Rect.fromCenter(center: Offset(cx, bottom - mouthH * 0.12), width: (r - l) * 0.5, height: mouthH * 0.55),
+                Paint()..color = const Color(0xFFFF6F91).withValues(alpha: 0.85),
+              );
+              canvas.restore();
+            }
+          }
           canvas.drawPath(path, stroke);
         }
         break;
@@ -946,30 +1002,30 @@ class RobotFacePainter extends CustomPainter {
     }
   }
 
-  void _drawListening(Canvas canvas, Size size, double unit) {
-    final w = size.width, h = size.height;
-    final cy = h * 0.94;
+  void _drawListening(Canvas canvas, Rect band) {
+    final cx = band.center.dx, cy = band.center.dy;
+    final u = band.height; // göstergenin her ölçüsü şeridin yüksekliğine göre
     final level = anim.mic;
     final p = Paint()..color = _eye.withValues(alpha: 0.85);
     const n = 5;
     for (int i = 0; i < n; i++) {
       final rel = (i - 2).abs();
-      final bh = unit * 0.008 + level * unit * 0.05 * (1 - rel * 0.25) * (0.6 + 0.4 * math.sin(anim.t * 12 + i));
+      final bh = u * 0.10 + level * u * 0.45 * (1 - rel * 0.25) * (0.6 + 0.4 * math.sin(anim.t * 12 + i));
       canvas.drawRRect(
         RRect.fromRectAndRadius(
-          Rect.fromCenter(center: Offset(w / 2 + (i - 2) * unit * 0.018, cy), width: unit * 0.009, height: bh),
-          Radius.circular(unit * 0.005),
+          Rect.fromCenter(center: Offset(cx + (i - 2) * u * 0.16, cy), width: u * 0.08, height: bh),
+          Radius.circular(u * 0.04),
         ),
         p,
       );
     }
     final pulse = (anim.t * 1.2) % 1.0;
     canvas.drawCircle(
-      Offset(w / 2, cy),
-      unit * (0.05 + pulse * 0.03),
+      Offset(cx, cy),
+      u * (0.34 + pulse * 0.12),
       Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 2
+        ..strokeWidth = math.max(1.5, u * 0.025)
         ..color = _eye.withValues(alpha: (1 - pulse) * 0.5),
     );
   }
@@ -987,7 +1043,9 @@ class RobotFacePainter extends CustomPainter {
       oldDelegate.config != config ||
       oldDelegate.emotion != emotion ||
       oldDelegate.listening != listening ||
-      oldDelegate.party != party;
+      oldDelegate.party != party ||
+      oldDelegate.bottomReserve != bottomReserve ||
+      oldDelegate.topReserve != topReserve;
 }
 
 class _EyeSpec {
@@ -1007,4 +1065,52 @@ class _EyeSpec {
     required this.heart,
     required this.pulse,
   });
+}
+
+
+/// Yüzün ekrandaki yeri. Saf hesaplama; test edilebilir.
+class FaceLayout {
+  /// Gözlerin, ağzın ve süslerin çizildiği kutu.
+  final Rect face;
+
+  /// Dinleme göstergesinin şeridi (yüzün altında, yüze değmez).
+  final Rect indicator;
+
+  const FaceLayout(this.face, this.indicator);
+
+  /// En geniş yüz oranı; daha geniş ekranda yanlarda boşluk kalır.
+  static const double maxAspect = 1.6;
+
+  static FaceLayout compute(Size size, FaceConfig c, {double bottomReserve = 0, double topReserve = 0}) {
+    final w = size.width, h = size.height;
+    final short = math.min(w, h);
+    // Güvenli kenar boşluğu (çerçeve açıksa çerçevenin içi)
+    final frame = c.frame ? c.frameWidth * short : 0.0;
+    final margin = short * 0.04 + frame;
+    // Dinleme göstergesi şeridi: altta en az ekranın %11'i, altyazı alanı daha büyükse o
+    final band = math.max(h * 0.11, math.min(bottomReserve, h * 0.35));
+    final top = margin + math.min(topReserve, h * 0.2);
+    final area = Rect.fromLTRB(margin, top, w - margin, h - margin - band);
+    if (area.width <= 0 || area.height <= 0) {
+      return FaceLayout(Offset.zero & size, Rect.fromLTWH(0, h - band, w, band));
+    }
+    final aspect = (area.width / area.height).clamp(1.0, maxAspect);
+    var bw = area.width, bh = area.width / aspect;
+    if (bh > area.height) {
+      bh = area.height;
+      bw = bh * aspect;
+    }
+    // Ayarlardaki büyütme: kutu ekrandan taşmayacak kadar büyüyebilir
+    final fit = math.min(w / bw, (h - band) / bh);
+    final scale = math.min(c.faceScale, fit);
+    bw *= scale;
+    bh *= scale;
+    var cx = area.center.dx + c.faceOffsetX * w;
+    var cy = area.center.dy + c.faceOffsetY * h;
+    cx = cx.clamp(bw / 2, math.max(bw / 2, w - bw / 2)).toDouble();
+    cy = cy.clamp(bh / 2, math.max(bh / 2, h - band - bh / 2)).toDouble();
+    final face = Rect.fromCenter(center: Offset(cx, cy), width: bw, height: bh);
+    final ind = Rect.fromLTWH(0, h - margin - band, w, band);
+    return FaceLayout(face, Rect.fromCenter(center: ind.center, width: band * 2.2, height: math.min(band, h * 0.11)));
+  }
 }

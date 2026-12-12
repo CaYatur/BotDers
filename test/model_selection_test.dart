@@ -28,8 +28,13 @@ void main() {
         'whisper-base');
   });
 
-  test('önerilen modeller en iyi ses tanıma ve standart Türkçe ses', () {
-    expect(ModelService.recommendedSttId, 'whisper-small');
-    expect(ModelService.recommendedTtsId, 'tr_TR-dfki-medium');
+  test('önerilen modeller: güçlü cihazda Turbo, zayıf cihazda Small; ses Fettah', () {
+    expect(ModelService.recommendedTtsId, 'tr_TR-fettah-medium');
+    expect(ModelService.recommendedSttFor(4000), 'whisper-turbo');
+    expect(ModelService.recommendedSttFor(3300), 'whisper-turbo');
+    expect(ModelService.recommendedSttFor(2000), 'whisper-small');
+    expect(ModelService.recommendedSttFor(null), 'whisper-turbo');
+    expect(ModelService.sttPreference.first, 'whisper-turbo');
+    expect(ModelService.ttsPreference.first, 'tr_TR-fettah-medium');
   });
 }
