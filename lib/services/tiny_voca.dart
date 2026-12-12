@@ -35,8 +35,8 @@ class TinyVocaFrontend {
 
   /// Vurgusu son hecede olmayan sık kelimeler: kelime → vurgulu ünlünün sırası (0'dan).
   static const _stressAt = {
-    'merhaba': 0, 'evet': 0, 'hayır': 0, 'şimdi': 0, 'sonra': 0, 'nasıl': 0, 'neden': 0,
-    'nerede': 0, 'nereye': 0, 'nereden': 0, 'lütfen': 0, 'belki': 0, 'ancak': 0, 'yalnız': 0, 'hangi': 0,
+    'merhaba': 0, 'evet': 0, 'hayır': 0, 'şimdi': 0, 'sonra': 0, 'nasıl': 0,
+    'nerede': 0, 'nereye': 0, 'nereden': 0, 'lütfen': 0, 'belki': 0, 'ancak': 0, 'yalnız': 0,
     'şöyle': 0, 'böyle': 0, 'öyle': 0, 'sanki': 0, 'çünkü': 0, 'ama': 0, 'fakat': 0, 'hemen': 0,
     'dünya': 0, 'masa': 0, 'anne': 0, 'baba': 0, 'teyze': 0, 'amca': 0, 'abla': 0, 'ağabey': 0, 'ağbi': 0,
     'türkiye': 0, 'ankara': 0, 'izmir': 0, 'bursa': 0, 'antalya': 1, 'istanbul': 1, 'avrupa': 1, 'amerika': 1,
@@ -44,8 +44,14 @@ class TinyVocaFrontend {
     'kimse': 0, 'hepsi': 0, 'birkaç': 0, 'yine': 0, 'gene': 0, 'daha': 0, 'asla': 0,
   };
 
+  /// Ekleri ne olursa olsun vurgusu ilk hecede kalan sözcük kökleri (eSpeak'in okuyuşu).
+  static const _stemFirst = [
+    'söyle', 'dinle', 'türkiye', 'kırmızı', 'sıra', 'bahçe', 'sessiz', 'gökyüzü', 'doğum', 'yüksek',
+    'resim', 'bilim', 'nice', 'güle',
+  ];
+
   /// Vurgusuz küçük kelimeler (soru eki, bağlaçlar).
-  static const _unstressed = {'mi', 'mı', 'mu', 'mü', 'de', 'da', 'ki', 'ile', 've', 'ya', 'ne', 'ben', 'bir'};
+  static const _unstressed = {'mi', 'mı', 'mu', 'mü', 'de', 'da', 'ki', 'ile', 've', 'ya', 'ne', 'ben', 'bir', 'bu', 'şu'};
 
   static String _lower(String s) => s.replaceAll('İ', 'i').replaceAll('I', 'ı').toLowerCase();
 
@@ -116,7 +122,7 @@ class TinyVocaFrontend {
     final vowels = [for (var i = 0; i < out.length; i++) if (_isVowel(out[i])) i];
     if (vowels.isNotEmpty && !_unstressed.contains(w)) {
       var at = vowels.length - 1;
-      final fixed = _stressAt[w];
+      final fixed = _stressAt[w] ?? (_stemFirst.any(w.startsWith) ? 0 : null);
       final cut = _unstressedEnding(w, vowels.length);
       if (fixed != null && fixed < vowels.length) {
         at = fixed;
@@ -135,7 +141,10 @@ class TinyVocaFrontend {
   /// Vurgu almayan ekler: vurgu bu ekten önceki heceye düşer. Ekin başladığı harfin yeri, yoksa null.
   static final _endings = <RegExp>[
     RegExp('yor(um|sun|uz|sunuz|lar|du|dum|dun|duk|dunuz|muş|sa)?\$'), // geliyor
-    RegExp('[dt]$_iV(n$_iV' 'z|m|n|k|l[ae]r)\$'), // yaptınız, geldim
+    RegExp('[dt]$_iV' 'n$_iV' 'z\$'), // yaptınız
+    RegExp('(?<=[^aeıioöuüâîû])m[ae]y$_iV\$'), // koy-mayı, yap-mayı
+    RegExp('(?<=r)s[ae]\$'), // yağar-sa
+    RegExp('(?<=$_anyV)r$_iV' 'z\$'), // görüşü-rüz
     // ders-imiz, öğretmen-imiz; "lar/ler"den sonra eSpeak "ları-mızı" diye ayırır
     RegExp('(?<![^aeıioöuüâîû]l[ae]r)(?<=[^aeıioöuüâîû])$_iV' 'm$_iV' 'z($_iV|[ae]|d[ae]|d[ae]n|$_iV' 'n|l[ae])?\$'),
     RegExp('(?<=$_anyV)m$_iV' 'z($_iV|[ae]|d[ae]|d[ae]n|$_iV' 'n|l[ae])?\$'), // kitapları-mızı, getirme-mizi
