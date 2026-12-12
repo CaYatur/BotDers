@@ -84,3 +84,4 @@ jobs:
               segs, _ = m.transcribe(a, language="tr", beam_size=5)
               print(os.path.basename(f), "=>", " ".join(s.text.strip() for s in segs))
           P
+# deneme 1797084493
