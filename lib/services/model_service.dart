@@ -97,8 +97,6 @@ class SttModelOption {
   });
 }
 
-const String _kokoroBase = 'https://huggingface.co/empiriolabsai/kokoro-turkish/resolve/main';
-
 class ModelService extends ChangeNotifier {
   // Available TTS voices
   static const List<TtsVoiceModel> availableTtsModels = [
@@ -141,9 +139,12 @@ class ModelService extends ChangeNotifier {
       sizeMb: 115,
       engine: 'kokoro',
       speakerId: 1,
-      onnxUrl: '$_kokoroBase/onnx/model_quantized.onnx',
-      configUrl: '$_kokoroBase/config.json',
-      voiceUrls: ['$_kokoroBase/voices/elif.bin', '$_kokoroBase/voices/emre.bin'],
+      onnxUrl: 'https://huggingface.co/empiriolabsai/kokoro-turkish/resolve/main/onnx/model_quantized.onnx',
+      configUrl: 'https://huggingface.co/empiriolabsai/kokoro-turkish/resolve/main/config.json',
+      voiceUrls: [
+        'https://huggingface.co/empiriolabsai/kokoro-turkish/resolve/main/voices/elif.bin',
+        'https://huggingface.co/empiriolabsai/kokoro-turkish/resolve/main/voices/emre.bin',
+      ],
     ),
     TtsVoiceModel(
       id: 'tr_TR-kokoro-elif',
