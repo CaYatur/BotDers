@@ -35,6 +35,10 @@ jobs:
           get ahenk-cep cond.onnx $B/cond.f16.onnx
           get ahenk-cep step.onnx $B/step.f16.onnx
           get ahenk-cep decoder.onnx $B/decoder.f16.onnx
+          B=https://huggingface.co/oddadmix/tiny-voca-turkish/resolve/main
+          get tiny-voca model.onnx $B/onnx/model.onnx
+          mkdir -p $RUNNER_TEMP/tvcode/tiny_voca && touch $RUNNER_TEMP/tvcode/tiny_voca/__init__.py
+          for f in text.py tr_normalize.py; do curl -sSfL -o $RUNNER_TEMP/tvcode/tiny_voca/$f $B/code/tiny_voca/$f; done
       - run: flutter pub get
       - name: Tüm testler
         run: flutter test
@@ -54,18 +58,29 @@ jobs:
           P
           LIB=$(find / -path "*sherpa_onnx_linux-*/linux/x64" -type d 2>/dev/null | head -1)
           echo "lib: $LIB"
-          LD_LIBRARY_PATH=$LIB ORT_TEST_MODEL=/tmp/tiny.onnx EMA_MODELS_DIR=$RUNNER_TEMP/models EMA_OUT=$RUNNER_TEMP/out \
+          LD_LIBRARY_PATH=$LIB ORT_TEST_MODEL=/tmp/tiny.onnx TINY_VOCA_DIR=$RUNNER_TEMP/models/tiny-voca EMA_MODELS_DIR=$RUNNER_TEMP/models EMA_OUT=$RUNNER_TEMP/out \
             flutter test test/ema_native_test.dart --reporter expanded
       - name: Python ile karşılaştır
         run: python3 tools/ema_ref.py $RUNNER_TEMP/models $RUNNER_TEMP/out
-      - name: Whisper ne duyuyor
+      - name: Tiny-Voca eSpeak ile karşılaştır
+        if: always()
         run: |
-          pip install -q faster-whisper
+          pip install -q espeakng-loader
+          python3 tools/tinyvoca_ref.py $RUNNER_TEMP/tvcode $RUNNER_TEMP/models/tiny-voca/model.onnx $RUNNER_TEMP/out
+      - name: Whisper ne duyuyor
+        if: always()
+        run: |
+          pip install -q faster-whisper scipy
           python3 - <<'P'
-          import glob, os
+          import glob, os, wave
+          import numpy as np
+          from scipy.signal import resample_poly
           from faster_whisper import WhisperModel
           m = WhisperModel("small", device="cpu", compute_type="int8")
           for f in sorted(glob.glob(os.environ["RUNNER_TEMP"] + "/out/*.wav")):
-              segs, _ = m.transcribe(f, language="tr", beam_size=5)
+              with wave.open(f) as w:
+                  sr = w.getframerate(); a = np.frombuffer(w.readframes(w.getnframes()), "<i2").astype(np.float32) / 32768
+              g = np.gcd(sr, 16000); a = resample_poly(a, 16000 // g, sr // g).astype(np.float32)
+              segs, _ = m.transcribe(a, language="tr", beam_size=5)
               print(os.path.basename(f), "=>", " ".join(s.text.strip() for s in segs))
           P
