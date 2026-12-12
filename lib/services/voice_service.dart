@@ -235,6 +235,9 @@ class VoiceService extends ChangeNotifier {
       ttsTokens: _modelService.ttsTokensFile,
       espeakDir: _modelService.espeakDataDir,
       lengthScale: _modelService.isRoboticVoice ? 1.8 : 1.0,
+      ttsEngine: _modelService.activeTtsModel.engine,
+      ttsVoices: _modelService.ttsVoicesFile,
+      ttsSid: _modelService.activeTtsModel.speakerId,
       withStt: _modelService.isSttModelReady,
       sttEncoder: '$sttDir$sep${sttModel.encoderFile}',
       sttDecoder: '$sttDir$sep${sttModel.decoderFile}',
@@ -647,7 +650,7 @@ class VoiceService extends ChangeNotifier {
     }
     if (_sherpaTts == null) return null;
     try {
-      final audio = _sherpaTts!.generate(text: text, speed: speed);
+      final audio = _sherpaTts!.generate(text: text, sid: _modelService.activeTtsModel.speakerId, speed: speed);
       return TtsAudio(audio.samples, audio.sampleRate);
     } catch (e) {
       debugPrint('TTS error: $e');
