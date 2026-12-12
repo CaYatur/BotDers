@@ -13,30 +13,22 @@ jobs:
         with: { python-version: '3.11' }
       - name: Kurulum
         run: |
-          pip install -q sherpa-onnx==1.12.28 onnx soundfile numpy faster-whisper
-          pip install -q --extra-index-url https://download.pytorch.org/whl/cpu torch ema-lightning==1.1.2 huggingface_hub "git+https://github.com/ozguradmin/ahenk-turkish-tts" || echo "ahenk paketi yok"
+          sudo apt-get install -y -q espeak-ng > /dev/null
+          pip install -q sherpa-onnx==1.12.28 onnx onnxruntime soundfile numpy faster-whisper huggingface_hub
+          pip install -q --extra-index-url https://download.pytorch.org/whl/cpu torch torchaudio
+          pip install -q kokoro espeakng-loader==0.2.4 || echo "kokoro paketi yok"
+          pip install -q "okur @ git+https://github.com/ahmethakanbesel/okur-tts" || echo "okur yok"
+          pip install -q "drifting-tts[bigvgan] @ git+https://github.com/kadirnar/drifting-tts" || echo "drifting yok"
       - name: Modelleri indir
         run: |
-          mkdir -p k2 hf
-          for v in dfki fettah fahrettin; do curl -sL https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-tr_TR-$v-medium.tar.bz2 | tar xj -C k2; done
-          curl -sL -o hf/ilkiz.onnx https://huggingface.co/ilkeraktuna/piper-tts-tr-ilkiz-medium/resolve/main/ilkiz.onnx
-          curl -sL -o hf/ilkiz.onnx.json https://huggingface.co/ilkeraktuna/piper-tts-tr-ilkiz-medium/resolve/main/ilkiz.onnx.json
-          curl -sL -o hf/model.onnx https://huggingface.co/99eren99/piper-turkish-tts/resolve/main/model.onnx
-          curl -sL -o hf/config.json https://huggingface.co/99eren99/piper-turkish-tts/resolve/main/config.json
-          curl -sL -o hf/README_ilkiz.md https://huggingface.co/ilkeraktuna/piper-tts-tr-ilkiz-medium/resolve/main/README.md
-          curl -sL -o hf/README_eren.md https://huggingface.co/99eren99/piper-turkish-tts/resolve/main/README.md
-          ls -la hf
+          mkdir -p k2
+          curl -sL https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-tr_TR-dfki-medium.tar.bz2 | tar xj -C k2
       - name: Değerlendir
-        run: python tools/ses_eval.py
-      - name: Örnekleri taslak sürüme ekle
+        run: python tools/ses_eval2.py
+      - name: Örnekleri yeni bir taslak sürüme ekle
+        if: always()
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release delete ses-adaylari --repo "$GITHUB_REPOSITORY" --yes 2>/dev/null || true
-          gh release create ses-adaylari out/ORNEK_*.wav out/sonuclar.txt out/*.tar.bz2 --repo "$GITHUB_REPOSITORY" --draft --title "Ses adayları (geçici, yayınlanmayacak)" --notes "Karşılaştırma örnekleri."
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ses-adaylari
-          path: |
-            out
-            hf/README_*.md
+          ls -la out
+          gh release create ses-adaylari-2 out/* --repo "$GITHUB_REPOSITORY" --draft --title "Ses adayları 2 (geçici, yayınlanmayacak)" --notes "Karşılaştırma örnekleri."
