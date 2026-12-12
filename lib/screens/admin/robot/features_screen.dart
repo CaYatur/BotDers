@@ -38,6 +38,16 @@ class FeaturesScreen extends StatelessWidget {
           child: Text('Robotun yaptığı işleri buradan açıp kapatabilirsiniz. Değişiklik hemen uygulanır.',
               style: TextStyle(color: Colors.black54)),
         ),
+        if (p.aiActive)
+          Card(
+            color: const Color(0xFFFFF3E0),
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Text(
+                  'Yapay zekâ sohbet modu açık (${p.ai.model}). Bu modda dinleme ve ekran dışındaki özellikler çalışmaz; '
+                  'robot yalnızca yapay zekâ ile konuşur. Kapatınca buradaki ayarlar geri gelir.'),
+            ),
+          ),
         Card(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
           child: Column(children: [
@@ -46,7 +56,7 @@ class FeaturesScreen extends StatelessWidget {
                 secondary: Icon(_icons[f.key] ?? Icons.toggle_on, color: kAdminBlue),
                 title: Text(f.title),
                 subtitle: Text(f.description),
-                value: p.feature(f.key),
+                value: p.featureSetting(f.key),
                 onChanged: (v) => profiles.update((pp) => pp.features[f.key] = v),
               ),
           ]),

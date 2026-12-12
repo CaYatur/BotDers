@@ -39,7 +39,7 @@ class ScheduleLinkScreen extends StatelessWidget {
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('Ders saatlerinden otomatik anons'),
-              value: p.feature('scheduleAnnouncements'),
+              value: p.featureSetting('scheduleAnnouncements'),
               onChanged: (v) => profiles.update((pp) => pp.features['scheduleAnnouncements'] = v),
             ),
             LabeledSlider(

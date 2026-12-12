@@ -43,7 +43,7 @@ class BirthdaysScreen extends StatelessWidget {
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('Doğum günlerini kutla'),
-              value: p.feature('birthdays'),
+              value: p.featureSetting('birthdays'),
               onChanged: (v) => profiles.update((pp) => pp.features['birthdays'] = v),
             ),
             TextFormField(

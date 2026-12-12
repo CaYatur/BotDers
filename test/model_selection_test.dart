@@ -28,13 +28,13 @@ void main() {
         'whisper-base');
   });
 
-  test('önerilen modeller: güçlü cihazda Turbo, zayıf cihazda Small; ses Fettah', () {
-    expect(ModelService.recommendedTtsId, 'tr_TR-fettah-medium');
+  test('önerilen modeller: güçlü cihazda Turbo, zayıf cihazda Small; ses DFKI', () {
+    expect(ModelService.recommendedTtsId, 'tr_TR-dfki-medium');
     expect(ModelService.recommendedSttFor(4000), 'whisper-turbo');
     expect(ModelService.recommendedSttFor(3300), 'whisper-turbo');
     expect(ModelService.recommendedSttFor(2000), 'whisper-small');
     expect(ModelService.recommendedSttFor(null), 'whisper-turbo');
     expect(ModelService.sttPreference.first, 'whisper-turbo');
-    expect(ModelService.ttsPreference.first, 'tr_TR-fettah-medium');
+    expect(ModelService.ttsPreference.first, 'tr_TR-dfki-medium');
   });
 }

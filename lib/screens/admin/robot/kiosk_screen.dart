@@ -94,7 +94,7 @@ class _KioskScreenState extends State<KioskScreen> {
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('Mesai dışı uyku'),
-              value: p.feature('sleepSchedule'),
+              value: p.featureSetting('sleepSchedule'),
               onChanged: (v) => profiles.update((pp) => pp.features['sleepSchedule'] = v),
             ),
             Row(children: [
@@ -196,7 +196,7 @@ class _KioskScreenState extends State<KioskScreen> {
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('Uzaktan yönetimi aç'),
-              value: p.feature('remotePanel'),
+              value: p.featureSetting('remotePanel'),
               onChanged: (v) => profiles.update((pp) => pp.features['remotePanel'] = v),
             ),
             Row(children: [

@@ -263,7 +263,7 @@ class RemotePanelService extends ChangeNotifier {
         'sensorKey': _sensorKey,
         'holiday': _scheduler.isHolidayToday(),
         'specialToday': p.feature('specialDays') ? p.specialDaysOn(DateTime.now()).map((d) => d.message).toList() : [],
-        'features': {for (final f in allFeatures) f.key: p.feature(f.key)},
+        'features': {for (final f in allFeatures) f.key: p.featureSetting(f.key)},
         'featureTitles': {for (final f in allFeatures) f.key: f.title},
       });
       return;

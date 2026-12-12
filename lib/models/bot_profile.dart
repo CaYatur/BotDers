@@ -439,6 +439,81 @@ class KioskSettings {
 
 /// Botun bütün kişiliği: adı, yüzü, özellikleri, duyuruları, şarkıları ve soru-cevapları.
 /// Tek bir dosya olarak dışa/içe aktarılır.
+/// Yapay zekâ sohbet modu (bilgisayar sürümü, Ollama). Açıkken robot yalnızca bu modelle konuşur.
+class AiChatSettings {
+  /// Varsayılan konuşma kuralları: çocuklarla kısa, sade ve güvenli konuşma.
+  static const defaultStyle =
+      'Küçük çocuklarla konuşan sevimli bir okul robotusun. Her zaman Türkçe konuş. '
+      'Cevapların kısa olsun: en fazla iki üç kısa cümle. Basit, anlaşılır kelimeler kullan. '
+      'Nazik, neşeli ve sabırlı ol. Emoji, liste, başlık, yıldız gibi işaretler kullanma; yalnızca düz cümle kur, çünkü cevabın sesli okunacak. '
+      'Korkutucu, şiddet içeren, yetişkinlere yönelik ya da çocuklara uygun olmayan konulara girme; böyle bir soru gelirse kibarca konuyu değiştir ve öğretmenine sormasını öner. '
+      'Çocuklardan adres, telefon, şifre gibi kişisel bilgi isteme. Bilmediğin bir şeyi uydurma, bilmediğini söyle. '
+      'Sana aşağıda verilen bilgiler dışında okul, kişiler ya da yer hakkında bir şey bildiğini söyleme.';
+
+  static const defaultOfflineMessage =
+      'Şu anda yapay zekâ beynime bağlanamıyorum. Öğretmenine haber verir misin?';
+
+  bool enabled;
+  String host; // örn. http://localhost:11434
+  String model; // örn. llama3.2:3b
+  String info; // modele verilen bilgiler (botun adı dışında bildiği tek şey)
+  String style; // konuşma kuralları
+  double temperature;
+  int maxTokens;
+  int historyTurns; // hatırlanan son karşılıklı konuşma sayısı
+  int forgetAfterMin; // bu kadar dakika konuşulmazsa geçmiş unutulur
+  int timeoutSec;
+  String offlineMessage;
+
+  AiChatSettings({
+    this.enabled = false,
+    this.host = 'http://localhost:11434',
+    this.model = '',
+    this.info = '',
+    this.style = defaultStyle,
+    this.temperature = 0.6,
+    this.maxTokens = 160,
+    this.historyTurns = 6,
+    this.forgetAfterMin = 3,
+    this.timeoutSec = 60,
+    this.offlineMessage = defaultOfflineMessage,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'enabled': enabled,
+        'host': host,
+        'model': model,
+        'info': info,
+        'style': style,
+        'temperature': temperature,
+        'maxTokens': maxTokens,
+        'historyTurns': historyTurns,
+        'forgetAfterMin': forgetAfterMin,
+        'timeoutSec': timeoutSec,
+        'offlineMessage': offlineMessage,
+      };
+
+  factory AiChatSettings.fromJson(Map<String, dynamic>? j) {
+    j ??= const {};
+    final host = _s(j['host'], 'http://localhost:11434').trim();
+    final style = _s(j['style'], defaultStyle);
+    final off = _s(j['offlineMessage'], defaultOfflineMessage);
+    return AiChatSettings(
+      enabled: _b(j['enabled'], false),
+      host: host.isEmpty ? 'http://localhost:11434' : host,
+      model: _s(j['model'], '').trim(),
+      info: _s(j['info'], ''),
+      style: style.trim().isEmpty ? defaultStyle : style,
+      temperature: _d(j['temperature'], 0.6).clamp(0.0, 1.5).toDouble(),
+      maxTokens: _i(j['maxTokens'], 160).clamp(40, 1000),
+      historyTurns: _i(j['historyTurns'], 6).clamp(0, 30),
+      forgetAfterMin: _i(j['forgetAfterMin'], 3).clamp(1, 60),
+      timeoutSec: _i(j['timeoutSec'], 60).clamp(10, 300),
+      offlineMessage: off.trim().isEmpty ? defaultOfflineMessage : off,
+    );
+  }
+}
+
 class BotProfile {
   static const formatName = 'botders-profile';
   static const formatVersion = 1;
@@ -467,6 +542,16 @@ class BotProfile {
   List<Birthday> birthdays;
   String birthdayText; // {isim}
   String birthdayTime; // boşsa yalnızca selamda; doluysa o saatte duyurur
+  AiChatSettings ai;
+
+  /// Yapay zekâ modu yalnızca bilgisayar sürümünde çalışır; main() ayarlar.
+  static bool aiSupported = false;
+
+  /// Yapay zekâ modunda da çalışmaya devam eden özellikler (dinleme ve ekran).
+  static const aiKeepFeatures = {'autoListen', 'wakeWord', 'touchToTalk', 'subtitles', 'askRepeat', 'clock', 'remotePanel', 'idleExpressions', 'sleepSchedule'};
+
+  /// Yapay zekâ sohbet modu şu an etkin mi (açık, model seçili ve bilgisayar sürümü).
+  bool get aiActive => aiSupported && ai.enabled && ai.model.trim().isNotEmpty;
 
   BotProfile({
     this.botName = 'BotDers',
@@ -493,7 +578,9 @@ class BotProfile {
     List<Birthday>? birthdays,
     this.birthdayText = 'Bugün {isim} doğum günü! İyi ki doğdun {isim}, nice mutlu yıllara!',
     this.birthdayTime = '',
-  })  : presence = presence ?? PresenceSettings(),
+    AiChatSettings? ai,
+  })  : ai = ai ?? AiChatSettings(),
+        presence = presence ?? PresenceSettings(),
         interaction = interaction ?? InteractionSettings(),
         screen = screen ?? ScreenSettings(),
         noise = noise ?? NoiseSettings(),
@@ -513,6 +600,12 @@ class BotProfile {
         kiosk = kiosk ?? KioskSettings();
 
   bool feature(String key) {
+    if (aiActive && !aiKeepFeatures.contains(key)) return false;
+    return featureSetting(key);
+  }
+
+  /// Özellik anahtarının kayıtlı değeri (yapay zekâ modundan bağımsız; ayar ekranı için).
+  bool featureSetting(String key) {
     final v = features[key];
     if (v != null) return v;
     return allFeatures.firstWhere((f) => f.key == key, orElse: () => FeatureInfo(key, key, '', false)).defaultValue;
@@ -552,6 +645,7 @@ class BotProfile {
         'birthdays': birthdays.map((b) => b.toJson()).toList(),
         'birthdayText': birthdayText,
         'birthdayTime': birthdayTime,
+        'ai': ai.toJson(),
       };
 
   factory BotProfile.fromJson(Map<String, dynamic> j) {
@@ -596,6 +690,7 @@ class BotProfile {
       birthdays: list('birthdays', Birthday.fromJson),
       birthdayText: _s(j['birthdayText'], 'Bugün {isim} doğum günü! İyi ki doğdun {isim}, nice mutlu yıllara!'),
       birthdayTime: _s(j['birthdayTime'], '').trim().isEmpty ? '' : normalizeTime(_s(j['birthdayTime'], '')),
+      ai: AiChatSettings.fromJson(j['ai'] is Map ? Map<String, dynamic>.from(j['ai']) : null),
     );
   }
 
