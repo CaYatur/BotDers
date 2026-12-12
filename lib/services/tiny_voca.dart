@@ -35,17 +35,17 @@ class TinyVocaFrontend {
 
   /// Vurgusu son hecede olmayan sık kelimeler: kelime → vurgulu ünlünün sırası (0'dan).
   static const _stressAt = {
-    'merhaba': 0, 'evet': 0, 'hayır': 0, 'şimdi': 0, 'sonra': 0, 'yarın': 0, 'nasıl': 0, 'neden': 0,
+    'merhaba': 0, 'evet': 0, 'hayır': 0, 'şimdi': 0, 'sonra': 0, 'nasıl': 0, 'neden': 0,
     'nerede': 0, 'nereye': 0, 'nereden': 0, 'lütfen': 0, 'belki': 0, 'ancak': 0, 'yalnız': 0, 'hangi': 0,
     'şöyle': 0, 'böyle': 0, 'öyle': 0, 'sanki': 0, 'çünkü': 0, 'ama': 0, 'fakat': 0, 'hemen': 0,
     'dünya': 0, 'masa': 0, 'anne': 0, 'baba': 0, 'teyze': 0, 'amca': 0, 'abla': 0, 'ağabey': 0, 'ağbi': 0,
     'türkiye': 0, 'ankara': 0, 'izmir': 0, 'bursa': 0, 'antalya': 1, 'istanbul': 1, 'avrupa': 1, 'amerika': 1,
     'pazartesi': 1, 'cumartesi': 1, 'tamam': 1, 'mısır': 0, 'pencere': 0, 'lokanta': 1, 'iskele': 1,
-    'kimse': 0, 'herkes': 0, 'hepsi': 0, 'birkaç': 0, 'yine': 0, 'gene': 0, 'daha': 0, 'asla': 0,
+    'kimse': 0, 'hepsi': 0, 'birkaç': 0, 'yine': 0, 'gene': 0, 'daha': 0, 'asla': 0,
   };
 
   /// Vurgusuz küçük kelimeler (soru eki, bağlaçlar).
-  static const _unstressed = {'mi', 'mı', 'mu', 'mü', 'de', 'da', 'ki', 'ile', 've', 'ya', 'ne'};
+  static const _unstressed = {'mi', 'mı', 'mu', 'mü', 'de', 'da', 'ki', 'ile', 've', 'ya', 'ne', 'ben', 'bir'};
 
   static String _lower(String s) => s.replaceAll('İ', 'i').replaceAll('I', 'ı').toLowerCase();
 
@@ -53,67 +53,114 @@ class TinyVocaFrontend {
   static final _pause = RegExp(r'[,.?!;:…]+');
 
   /// Bir kelimenin fonemleri ve vurguları.
+  ///
+  /// Kurallar, eSpeak NG'nin Türkçe sesinin gerçekte ürettiğiyle karşılaştırılarak seçildi:
+  /// k hiç inceltilmez; g ince ünlüden önce ɟ olur (kalın ünlüden sonra gelirse g kalır: bugün);
+  /// l, kendinden sonraki (yoksa önceki) ünlü kalınsa ɫ olur; ğ önceki ünlüyü uzatır, "eği" ise "eji" okunur;
+  /// k ve g'den sonraki â, û kısa okunur (g yine incelir: rüzgâr).
   static (List<String>, List<int>) word(String w) {
     final out = <String>[];
+    final from = <int>[]; // her birimin geldiği harf
     final chars = w.split('');
-    // önce harfleri ses birimine çevir
+    void add(String p, int i) {
+      out.add(p);
+      from.add(i);
+    }
+
     for (var i = 0; i < chars.length; i++) {
       final ch = chars[i];
       if (ch == 'ğ') {
-        // ğ önceki ünlüyü uzatır; kelime başında ya da ünsüzden sonra yumuşak bir geçiş.
+        final next = i + 1 < chars.length ? chars[i + 1] : '';
+        if (out.isNotEmpty && out.last == 'e' && _vowelOf.containsKey(next)) {
+          add('j', i);
+          continue;
+        }
+        // ğ önceki ünlüyü uzatır.
         if (out.isNotEmpty && _isVowel(out.last) && !out.last.endsWith('ː')) {
           out[out.length - 1] = '${out.last}ː';
         }
         continue;
       }
-      final v = _vowelOf[ch];
+      var v = _vowelOf[ch];
       if (v != null) {
-        // "ı-ğ-ı", "u-ğ-u": aynı ünlü uzunsa tekrarını yut (eSpeak'in okuyuşu).
+        // "ı-ğ-ı", "u-ğ-u": aynı ünlü uzunsa tekrarını yut.
         if (out.isNotEmpty && out.last == '$vː' && i > 0 && chars[i - 1] == 'ğ') continue;
-        out.add(v);
+        if (v.endsWith('ː') && i > 0 && (chars[i - 1] == 'k' || chars[i - 1] == 'g')) v = v.substring(0, 1);
+        add(v, i);
         continue;
       }
       final c = _consonantOf[ch];
       if (c == null) continue;
       if (c == 'ks') {
-        out.addAll(['k', 's']);
+        add('k', i);
+        add('s', i);
       } else {
-        out.add(c);
+        add(c, i);
       }
     }
-    // k, g, l: komşu ünlüye göre ince ya da kalın.
     for (var i = 0; i < out.length; i++) {
       final p = out[i];
-      if (p != 'k' && p != 'ɡ' && p != 'l') continue;
-      final next = _nextVowel(out, i);
-      final prev = _prevVowel(out, i);
-      // Önce aynı hecedeki sonraki ünlü (ka, ki), yoksa önceki ünlü (ek, ok).
-      final ref = next != null && (i + 1 < out.length && _isVowel(out[i + 1])) ? next : (prev ?? next);
-      final front = ref != null && _front.contains(ref);
-      final circumflexNext = i + 1 < out.length && (out[i + 1] == 'aː' || out[i + 1] == 'uː');
-      if (p == 'k') out[i] = front || circumflexNext ? 'c' : 'k';
-      if (p == 'ɡ') out[i] = front || circumflexNext ? 'ɟ' : 'ɡ';
-      if (p == 'l') out[i] = front || circumflexNext ? 'l' : 'ɫ';
+      if (p == 'ɡ') {
+        final next = i + 1 < out.length && _isVowel(out[i + 1]) ? out[i + 1] : null;
+        final prev = i > 0 && _isVowel(out[i - 1]) ? out[i - 1] : null;
+        final circumflex = from[i] + 1 < chars.length && 'âû'.contains(chars[from[i] + 1]);
+        final front = next != null && _front.contains(next);
+        final afterBack = prev != null && !_front.contains(prev);
+        if (circumflex || (front && !afterBack)) out[i] = 'ɟ';
+      } else if (p == 'l') {
+        final ref = (i + 1 < out.length && _isVowel(out[i + 1])) ? out[i + 1] : (_prevVowel(out, i) ?? _nextVowel(out, i));
+        if (ref != null && !_front.contains(ref)) out[i] = 'ɫ';
+      }
     }
     final stress = List<int>.filled(out.length, 0);
     final vowels = [for (var i = 0; i < out.length; i++) if (_isVowel(out[i])) i];
     if (vowels.isNotEmpty && !_unstressed.contains(w)) {
       var at = vowels.length - 1;
       final fixed = _stressAt[w];
-      final yor = w.indexOf('yor');
+      final cut = _unstressedEnding(w, vowels.length);
       if (fixed != null && fixed < vowels.length) {
         at = fixed;
-      } else if (yor > 0 && vowels.length > 1) {
-        // geliyor, okuyorum: vurgu "yor"dan önceki ünlüde.
-        final before = _vowelCountIn(w.substring(0, yor));
-        if (before > 0) at = before - 1;
+      } else if (cut != null) {
+        final before = [for (final k in vowels) if (from[k] < cut) k];
+        if (before.isNotEmpty) at = vowels.indexOf(before.last);
       }
       stress[vowels[at]] = 1;
     }
     return (out, stress);
   }
 
-  static int _vowelCountIn(String s) => s.split('').where(_vowelOf.containsKey).length;
+  static const _iV = '[ıiuü]';
+  static const _anyV = '[aeıioöuüâîû]';
+
+  /// Vurgu almayan ekler: vurgu bu ekten önceki heceye düşer. Ekin başladığı harfin yeri, yoksa null.
+  static final _endings = <RegExp>[
+    RegExp('yor(um|sun|uz|sunuz|lar|du|dum|dun|duk|dunuz|muş|sa)?\$'), // geliyor
+    RegExp('[dt]$_iV(n$_iV' 'z|m|n|k|l[ae]r)\$'), // yaptınız, geldim
+    // ders-imiz, öğretmen-imiz; "lar/ler"den sonra eSpeak "ları-mızı" diye ayırır
+    RegExp('(?<![^aeıioöuüâîû]l[ae]r)(?<=[^aeıioöuüâîû])$_iV' 'm$_iV' 'z($_iV|[ae]|d[ae]|d[ae]n|$_iV' 'n|l[ae])?\$'),
+    RegExp('(?<=$_anyV)m$_iV' 'z($_iV|[ae]|d[ae]|d[ae]n|$_iV' 'n|l[ae])?\$'), // kitapları-mızı, getirme-mizi
+    RegExp('(?<=[^aeıioöuüâîû])$_iV' 'n$_iV' 'z($_iV|[ae]|d[ae]|d[ae]n|l[ae])?\$'), // ödevler-inizi
+    RegExp('(?<=$_anyV)n$_iV' 'z($_iV|[ae]|d[ae]|d[ae]n|$_iV' 'n|l[ae])?\$'), // odası-nızı
+    RegExp('y$_iV' '[mz]\$'), // olmalı-yız
+    RegExp('[dt]$_iV' 'r\$'), // şehri-dir
+    RegExp('(?<=[^aeıioöuüâîû])[cç][ae]\$'), // sen-ce, sessiz-ce, bah-çe
+    RegExp('(?<=[^aeıioöuüâîû])l[ae]\$'), // dikkat-le, sizin-le, öğ-le
+  ];
+
+  static int? _unstressedEnding(String w, int vowelCount) {
+    if (vowelCount < 2) return null;
+    for (final r in _endings) {
+      final m = r.firstMatch(w);
+      if (m != null && m.start > 0) return m.start;
+    }
+    // olumsuzluk: unut-ma, söyle-me (üç ya da daha çok heceli)
+    if (vowelCount >= 3) {
+      final m = RegExp('(?<=[^aeıioöuüâîû])m[ae]\$').firstMatch(w);
+      if (m != null) return m.start;
+    }
+    return null;
+  }
+
   static bool _isVowel(String p) => p.startsWith(RegExp('[aeiouyøɯ]'));
   static String? _nextVowel(List<String> ps, int i) {
     for (var k = i + 1; k < ps.length; k++) {
