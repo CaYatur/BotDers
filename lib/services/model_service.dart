@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'ema_tts.dart';
 import 'piper_patch.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
@@ -54,6 +55,9 @@ class TtsVoiceModel {
   /// Kokoro: sırayla birleştirilecek ses (stil) dosyaları.
   final List<String> voiceUrls;
 
+  /// Harf okuyan sesler (EMA ailesi): klasöre kaydedilecek ad → indirme adresi.
+  final Map<String, String> files;
+
   const TtsVoiceModel({
     required this.id,
     required this.name,
@@ -69,10 +73,15 @@ class TtsVoiceModel {
     this.engine = 'vits',
     this.speakerId = 0,
     this.voiceUrls = const [],
+    this.files = const {},
   });
 
   bool get isKokoro => engine == 'kokoro';
-  bool get isRawPiper => !isKokoro && onnxUrl != null && configUrl != null;
+
+  /// EMA Lightning, Okur ya da Ahenk Cep: sherpa yerine uygulamanın kendi motoruyla çalışır,
+  /// eSpeak verisi gerekmez.
+  bool get isLetterVoice => EmaVoiceFiles.kindOf(engine) != null;
+  bool get isRawPiper => !isKokoro && !isLetterVoice && onnxUrl != null && configUrl != null;
 }
 
 class SttModelOption {
@@ -158,6 +167,78 @@ class ModelService extends ChangeNotifier {
       baseModelId: 'tr_TR-kokoro-emre',
       engine: 'kokoro',
       speakerId: 0,
+    ),
+    TtsVoiceModel(
+      id: 'tr_TR-okur',
+      name: 'Okur',
+      description: 'Doğal, sakin erkek sesi (~23 MB). Okur, Ahmet Hakan Beşel, CC BY 4.0',
+      archiveUrl: '',
+      extractedDir: 'okur-tts',
+      onnxFile: 'text.onnx',
+      sizeMb: 23,
+      engine: 'okur',
+      files: {
+        'text.onnx': 'https://huggingface.co/ahakan/okur-tts/resolve/main/onnx/text.6a21984ac693.onnx',
+        'sample.onnx': 'https://huggingface.co/ahakan/okur-tts/resolve/main/onnx/sample.3c2a91ee5faa.onnx',
+        'decoder.onnx': 'https://huggingface.co/ahakan/okur-tts/resolve/main/onnx/decoder.8f42fa31155e.onnx',
+      },
+    ),
+    TtsVoiceModel(
+      id: 'tr_TR-ema-lightning',
+      name: 'EMA Lightning',
+      description: 'Akıcı, net kadın sesi (~35 MB). EMA Lightning, Canberk Aslan, Apache-2.0',
+      archiveUrl: '',
+      extractedDir: 'ema-lightning',
+      onnxFile: 'text.onnx',
+      sizeMb: 35,
+      engine: 'ema',
+      files: {
+        'text.onnx': 'https://huggingface.co/spaces/mrfakename/ema-lightning-webgpu/resolve/main/onnx/text.onnx',
+        'sound.onnx': 'https://huggingface.co/spaces/mrfakename/ema-lightning-webgpu/resolve/main/onnx/sound.onnx',
+        'decoder.onnx': 'https://huggingface.co/spaces/mrfakename/ema-lightning-webgpu/resolve/main/onnx/decoder.onnx',
+      },
+    ),
+    TtsVoiceModel(
+      id: 'tr_TR-ahenk-cep',
+      name: 'Ahenk Cep',
+      description: 'Sıcak kadın sesi (~18 MB). Ahenk Cep, Özgür Güler, CC BY 4.0',
+      archiveUrl: '',
+      extractedDir: 'ahenk-cep',
+      onnxFile: 'text.onnx',
+      sizeMb: 18,
+      engine: 'ahenk',
+      files: {
+        'text.onnx': 'https://huggingface.co/ozgurguler/ahenk-cep-tr/resolve/main/onnx/text.f16.onnx',
+        'cond.onnx': 'https://huggingface.co/ozgurguler/ahenk-cep-tr/resolve/main/onnx/cond.f16.onnx',
+        'step.onnx': 'https://huggingface.co/ozgurguler/ahenk-cep-tr/resolve/main/onnx/step.f16.onnx',
+        'decoder.onnx': 'https://huggingface.co/ozgurguler/ahenk-cep-tr/resolve/main/onnx/decoder.f16.onnx',
+      },
+    ),
+    TtsVoiceModel(
+      id: 'tr_TR-ahenk-cep-neseli',
+      name: 'Ahenk Cep Neşeli',
+      description: 'Ahenk Cep sesi, neşeli söyleyişle (aynı model)',
+      archiveUrl: '',
+      extractedDir: 'ahenk-cep',
+      onnxFile: 'text.onnx',
+      sizeMb: 18,
+      isVirtual: true,
+      baseModelId: 'tr_TR-ahenk-cep',
+      engine: 'ahenk',
+      speakerId: 3,
+    ),
+    TtsVoiceModel(
+      id: 'tr_TR-ahenk-cep-sakin',
+      name: 'Ahenk Cep Sakin',
+      description: 'Ahenk Cep sesi, sakin söyleyişle (aynı model)',
+      archiveUrl: '',
+      extractedDir: 'ahenk-cep',
+      onnxFile: 'text.onnx',
+      sizeMb: 18,
+      isVirtual: true,
+      baseModelId: 'tr_TR-ahenk-cep',
+      engine: 'ahenk',
+      speakerId: 2,
     ),
     TtsVoiceModel(
       id: 'tr_TR-fahrettin-medium',
@@ -261,7 +342,12 @@ class ModelService extends ChangeNotifier {
     'tr_TR-kokoro-emre',
     'tr_TR-fettah-medium',
     'tr_TR-kokoro-elif',
+    'tr_TR-okur',
     'tr_TR-ilkiz-medium',
+    'tr_TR-ema-lightning',
+    'tr_TR-ahenk-cep',
+    'tr_TR-ahenk-cep-neseli',
+    'tr_TR-ahenk-cep-sakin',
     'tr_TR-fahrettin-medium',
     'tr_TR-robotik',
   ];
@@ -310,6 +396,9 @@ class ModelService extends ChangeNotifier {
   String get sttModelDir => '$_modelsPath${Platform.pathSeparator}stt-$_activeSttId';
   String get espeakDataDir => '$ttsModelDir${Platform.pathSeparator}espeak-ng-data';
   String get ttsModelFile => '$ttsModelDir${Platform.pathSeparator}${activeTtsModel.onnxFile}';
+
+  /// Konuşma motoruna verilecek yol: harf okuyan seslerde model klasörü, ötekilerde model dosyası.
+  String get ttsModelPath => activeTtsModel.isLetterVoice ? ttsModelDir : ttsModelFile;
   String get ttsTokensFile => '$ttsModelDir${Platform.pathSeparator}tokens.txt';
   String get ttsVoicesFile => '$ttsModelDir${Platform.pathSeparator}voices.bin';
 
@@ -390,6 +479,12 @@ class ModelService extends ChangeNotifier {
       return false;
     }
     final dir = '$_modelsPath${Platform.pathSeparator}${model.extractedDir}';
+    if (model.isLetterVoice) {
+      return model.files.keys.every((f) {
+        final file = File('$dir${Platform.pathSeparator}$f');
+        return file.existsSync() && file.lengthSync() > 0;
+      });
+    }
     final onnx = File('$dir${Platform.pathSeparator}${model.onnxFile}');
     final tokens = File('$dir${Platform.pathSeparator}tokens.txt');
     final espeak = Directory('$dir${Platform.pathSeparator}espeak-ng-data');
@@ -602,6 +697,15 @@ class ModelService extends ChangeNotifier {
     if (model.isKokoro) {
       if (isTtsModelDownloaded(model)) return;
       await _downloadKokoro(model);
+      return;
+    }
+    if (model.isLetterVoice) {
+      final sep = Platform.pathSeparator;
+      final dir = '$_modelsPath$sep${model.extractedDir}';
+      await Directory(dir).create(recursive: true);
+      for (final e in model.files.entries) {
+        await _downloadFile(url: e.value, savePath: '$dir$sep${e.key}', modelName: 'TTS', fileName: e.key);
+      }
       return;
     }
     if (model.isRawPiper) {
