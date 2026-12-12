@@ -11,7 +11,7 @@ jobs:
         with: { python-version: '3.11' }
       - name: Kurulum
         run: |
-          pip install -q sherpa-onnx onnx soundfile numpy faster-whisper
+          pip install -q sherpa-onnx==1.12.28 onnx soundfile numpy faster-whisper
           pip install -q --extra-index-url https://download.pytorch.org/whl/cpu torch ema-lightning || echo "ema yok"
       - name: Modelleri indir
         run: |
