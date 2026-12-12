@@ -85,3 +85,4 @@ jobs:
               print(os.path.basename(f), "=>", " ".join(s.text.strip() for s in segs))
           P
 # deneme 1797084493
+# deneme 1797084784
