@@ -16,6 +16,9 @@ class SherpaPaths {
   final String sttDecoder;
   final String sttTokens;
 
+  /// Ses tanımanın kullanacağı işlemci çekirdeği sayısı.
+  final int sttThreads;
+
   const SherpaPaths({
     required this.withTts,
     required this.ttsModel,
@@ -26,6 +29,7 @@ class SherpaPaths {
     required this.sttEncoder,
     required this.sttDecoder,
     required this.sttTokens,
+    this.sttThreads = 2,
   });
 
   Map<String, Object> toMap() => {
@@ -38,6 +42,7 @@ class SherpaPaths {
         'sttEncoder': sttEncoder,
         'sttDecoder': sttDecoder,
         'sttTokens': sttTokens,
+        'sttThreads': sttThreads,
       };
 
   factory SherpaPaths.fromMap(Map m) => SherpaPaths(
@@ -50,6 +55,7 @@ class SherpaPaths {
         sttEncoder: m['sttEncoder'] as String,
         sttDecoder: m['sttDecoder'] as String,
         sttTokens: m['sttTokens'] as String,
+        sttThreads: (m['sttThreads'] as int?) ?? 2,
       );
 
   sherpa.OfflineTts createTts() => sherpa.OfflineTts(sherpa.OfflineTtsConfig(
@@ -76,7 +82,7 @@ class SherpaPaths {
             task: 'transcribe',
           ),
           tokens: sttTokens,
-          numThreads: 2,
+          numThreads: sttThreads,
           debug: false,
           provider: 'cpu',
         ),
@@ -91,6 +97,10 @@ class TtsAudio {
 
 /// Ses sentezi ve ses tanımayı ayrı bir isolate'te çalıştırır.
 /// Böylece model çalışırken robot yüzü donmaz, göz kırpma ve animasyonlar akmaya devam eder.
+///
+/// Konuşma (TTS) ve dinleme (STT) için ayrı işçiler açılır: uzun süren bir ses tanıma,
+/// konuşmayı bekletmez. Her istek bir süre sınırıyla çalışır; işçi çöker, kapanır ya da
+/// cevap vermezse [alive] false olur ve [VoiceService] işçiyi yeniden başlatır.
 class SherpaWorker {
   Isolate? _isolate;
   SendPort? _send;
@@ -99,11 +109,27 @@ class SherpaWorker {
   bool hasTts = false;
   bool hasStt = false;
   ReceivePort? _receive;
+  ReceivePort? _exitPort;
+  ReceivePort? _errorPort;
 
-  static Future<SherpaWorker?> start(SherpaPaths paths) async {
-    final w = SherpaWorker();
+  /// İşçi çalışıyor ve son isteklerine cevap veriyor mu?
+  bool alive = false;
+
+  /// Art arda zaman aşımına uğrayan istek sayısı.
+  int timeouts = 0;
+
+  final String role;
+  SherpaWorker(this.role);
+
+  /// [role]: 'tts', 'stt' ya da 'both'.
+  static Future<SherpaWorker?> start(SherpaPaths paths, {String role = 'both'}) async {
+    final w = SherpaWorker(role);
     final ok = await w._start(paths);
-    return ok ? w : null;
+    if (!ok) {
+      w.dispose();
+      return null;
+    }
+    return w;
   }
 
   Future<bool> _start(SherpaPaths paths) async {
@@ -113,35 +139,66 @@ class SherpaWorker {
     receive.listen((msg) {
       if (msg is SendPort) {
         _send = msg;
-        msg.send({'cmd': 'init', 'paths': paths.toMap()});
+        msg.send({'cmd': 'init', 'paths': paths.toMap(), 'role': role});
       } else if (msg is Map && msg['cmd'] == 'ready') {
         hasTts = msg['tts'] == true;
         hasStt = msg['stt'] == true;
-        if (!ready.isCompleted) ready.complete(hasTts || hasStt);
+        alive = hasTts || hasStt;
+        if (!ready.isCompleted) ready.complete(alive);
       } else if (msg is Map && msg['id'] is int) {
         _pending.remove(msg['id'])?.complete(msg);
       }
     });
+    _exitPort = ReceivePort()..listen((_) => _markDead('işçi kapandı'));
+    _errorPort = ReceivePort()..listen((e) => _markDead('işçi hatası: $e'));
     try {
-      _isolate = await Isolate.spawn(_entry, receive.sendPort, debugName: 'sherpa_worker');
-      return await ready.future.timeout(const Duration(seconds: 60), onTimeout: () => false);
+      _isolate = await Isolate.spawn(_entry, receive.sendPort,
+          debugName: 'sherpa_$role', onExit: _exitPort!.sendPort, onError: _errorPort!.sendPort);
+      return await ready.future.timeout(const Duration(seconds: 90), onTimeout: () => false);
     } catch (e) {
       debugPrint('Sherpa işçisi başlatılamadı: $e');
       return false;
     }
   }
 
-  Future<Map> _call(Map<String, Object?> message) {
+  void _markDead(String why) {
+    if (!alive && _pending.isEmpty) return;
+    debugPrint('Sherpa $role: $why');
+    alive = false;
+    for (final c in _pending.values) {
+      if (!c.isCompleted) c.complete({'ok': false, 'error': why});
+    }
+    _pending.clear();
+  }
+
+  Future<Map> _call(Map<String, Object?> message, Duration timeout) {
+    if (_send == null || !alive) return Future.value({'ok': false, 'error': 'işçi çalışmıyor'});
     final id = _nextId++;
     final c = Completer<Map>();
     _pending[id] = c;
     _send!.send({...message, 'id': id});
-    return c.future;
+    return c.future.timeout(timeout, onTimeout: () {
+      _pending.remove(id);
+      timeouts++;
+      // Üst üste iki zaman aşımı: işçi takıldı say, yenisi açılsın.
+      if (timeouts >= 2) alive = false;
+      return {'ok': false, 'error': 'zaman aşımı'};
+    }).then((r) {
+      if (r['ok'] == true) timeouts = 0;
+      return r;
+    });
   }
+
+  /// Metnin uzunluğuna göre makul en uzun sentez süresi.
+  static Duration ttsTimeout(String text) => Duration(seconds: 15 + text.length ~/ 12);
+
+  /// Kaydın uzunluğuna göre makul en uzun tanıma süresi.
+  static Duration sttTimeout(int samples, int sampleRate) =>
+      Duration(seconds: 25 + (samples / sampleRate * 4).ceil());
 
   Future<TtsAudio?> tts(String text, double speed) async {
     if (!hasTts || _send == null) return null;
-    final r = await _call({'cmd': 'tts', 'text': text, 'speed': speed});
+    final r = await _call({'cmd': 'tts', 'text': text, 'speed': speed}, ttsTimeout(text));
     if (r['ok'] != true) {
       debugPrint('TTS işçi hatası: ${r['error']}');
       return null;
@@ -156,7 +213,7 @@ class SherpaWorker {
       'cmd': 'stt',
       'samples': TransferableTypedData.fromList([samples]),
       'sampleRate': sampleRate,
-    });
+    }, sttTimeout(samples.length, sampleRate));
     if (r['ok'] != true) {
       debugPrint('STT işçi hatası: ${r['error']}');
       return null;
@@ -165,13 +222,17 @@ class SherpaWorker {
   }
 
   void dispose() {
+    alive = false;
     _send?.send({'cmd': 'dispose'});
     for (final c in _pending.values) {
       if (!c.isCompleted) c.complete({'ok': false, 'error': 'disposed'});
     }
     _pending.clear();
     _receive?.close();
-    Future.delayed(const Duration(milliseconds: 500), () => _isolate?.kill(priority: Isolate.immediate));
+    _exitPort?.close();
+    _errorPort?.close();
+    final iso = _isolate;
+    Future.delayed(const Duration(milliseconds: 500), () => iso?.kill(priority: Isolate.immediate));
   }
 
   static void _entry(SendPort mainPort) {
@@ -185,17 +246,18 @@ class SherpaWorker {
       final cmd = msg['cmd'];
       if (cmd == 'init') {
         final paths = SherpaPaths.fromMap(msg['paths'] as Map);
+        final role = msg['role'] as String? ?? 'both';
         try {
           sherpa.initBindings();
         } catch (_) {}
-        if (paths.withTts) {
+        if (paths.withTts && role != 'stt') {
           try {
             tts = paths.createTts();
           } catch (e) {
             tts = null;
           }
         }
-        if (paths.withStt) {
+        if (paths.withStt && role != 'tts') {
           try {
             rec = paths.createRecognizer();
           } catch (e) {

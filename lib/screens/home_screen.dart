@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:async';
 
 import 'dart:io';
@@ -316,6 +317,17 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
     final subColor = colorFromHex(sc.subtitleColor, Colors.white);
     final showNotices = p.feature('noticeBoard') && sc.notices.isNotEmpty && subtitle.isEmpty;
     final hold = p.kiosk.adminHoldSeconds.clamp(1, 15);
+    // Yüzün altyazıya ve panoya girmemesi için altta ayrılan yer
+    double bottomReserve = 0;
+    if (p.feature('subtitles') && sc.subtitlePosition != 'top') {
+      bottomReserve = SubtitleBox.reservedHeight(p.subtitleSize.toDouble()) + 18;
+    }
+    if (p.feature('noticeBoard') && sc.notices.isNotEmpty) {
+      bottomReserve = math.max(bottomReserve, sc.noticeSize * 1.6 + 30);
+    }
+    final topReserve = p.feature('clock') && sc.clockPosition == 'topCenter'
+        ? sc.clockSize * (sc.clockShowDate ? 1.8 : 1.3) + 14
+        : 0.0;
 
     return Scaffold(
       backgroundColor: face.bgBottom,
@@ -349,6 +361,8 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                 micLevel: () => voice.micLevel,
                 party: party,
                 gazeTarget: () => _gaze(p, presence),
+                bottomReserve: bottomReserve,
+                topReserve: topReserve,
               ),
             ),
           ),
@@ -360,26 +374,12 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
               bottom: sc.subtitlePosition == 'top' ? null : 18,
               top: sc.subtitlePosition == 'top' ? 70 : null,
               child: IgnorePointer(
-                child: Center(
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 10),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withValues(alpha: sc.subtitleBgOpacity),
-                      borderRadius: BorderRadius.circular(18),
-                    ),
-                    child: Text(
-                      subtitle,
-                      textAlign: TextAlign.center,
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: subColor,
-                        fontSize: p.subtitleSize.toDouble(),
-                        fontWeight: FontWeight.w600,
-                        height: 1.25,
-                      ),
-                    ),
-                  ),
+                child: SubtitleBox(
+                  text: subtitle,
+                  fontSize: p.subtitleSize.toDouble(),
+                  color: subColor,
+                  bgOpacity: sc.subtitleBgOpacity,
+                  accent: face.eyeColor,
                 ),
               ),
             ),
@@ -1378,5 +1378,74 @@ class _NoiseMeter extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+
+/// Robotun konuştuğu cümle. Yerini önceden ayırır (yüz buraya girmez); uzun cümlede
+/// yazı küçülür, böylece kutu taşmaz ve cümle kesilmez.
+class SubtitleBox extends StatelessWidget {
+  final String text;
+  final double fontSize;
+  final Color color;
+  final double bgOpacity;
+  final Color accent;
+  const SubtitleBox({
+    super.key,
+    required this.text,
+    required this.fontSize,
+    required this.color,
+    required this.bgOpacity,
+    required this.accent,
+  });
+
+  static const double _lineHeight = 1.25;
+  static const double _vPad = 12;
+
+  /// Altyazı için ayrılan yükseklik: tam boyda iki satır.
+  static double reservedHeight(double fontSize) => fontSize * _lineHeight * 2 + _vPad * 2;
+
+  /// Metnin [maxWidth] içine, [maxHeight] yüksekliği aşmadan sığacağı yazı boyu.
+  static double fitFontSize(String text, double fontSize, double maxWidth, double maxHeight) {
+    var size = fontSize;
+    final minSize = math.max(12.0, fontSize * 0.55);
+    while (size > minSize) {
+      final tp = TextPainter(
+        text: TextSpan(text: text, style: TextStyle(fontSize: size, fontWeight: FontWeight.w600, height: _lineHeight)),
+        textDirection: TextDirection.ltr,
+      )..layout(maxWidth: maxWidth);
+      if (tp.height <= maxHeight) break;
+      size -= 1;
+    }
+    return size;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(builder: (ctx, box) {
+      final maxW = math.min(box.maxWidth, 1100.0);
+      const hPad = 26.0;
+      final size = fitFontSize(text, fontSize, maxW - hPad * 2, fontSize * _lineHeight * 2);
+      return Center(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: maxW),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: hPad, vertical: _vPad),
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: bgOpacity),
+              borderRadius: BorderRadius.circular(fontSize * 0.9 + _vPad),
+              border: Border.all(color: accent.withValues(alpha: 0.35), width: 1.5),
+            ),
+            child: Text(
+              text,
+              textAlign: TextAlign.center,
+              maxLines: 4,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: color, fontSize: size, fontWeight: FontWeight.w600, height: _lineHeight),
+            ),
+          ),
+        ),
+      );
+    });
   }
 }

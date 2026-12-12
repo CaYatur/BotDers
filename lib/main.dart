@@ -51,6 +51,25 @@ void main() async {
   modelService.restoreSelection(
       ttsId: storageService.savedTtsModel, sttId: storageService.savedSttModel);
 
+  // Önerilen modeller değiştiyse (ör. çocuklar için yeni ses, daha iyi ses tanıma) bir kez
+  // kurulum ekranında sun; istenirse kurulu modellerle devam edilebilir.
+  String? keepTts, keepStt;
+  if (storageService.modelDefaultsVersion < ModelService.defaultsVersion) {
+    if (modelService.areModelsReady) {
+      final prevTts = modelService.activeTtsId;
+      final prevStt = modelService.activeSttId;
+      final wantStt = ModelService.recommendedSttId;
+      final pref = ModelService.sttPreference;
+      if (prevTts != ModelService.recommendedTtsId) modelService.setActiveTts(ModelService.recommendedTtsId);
+      if (pref.indexOf(prevStt) > pref.indexOf(wantStt)) modelService.setActiveStt(wantStt);
+      if (!modelService.areModelsReady) {
+        keepTts = prevTts;
+        keepStt = prevStt;
+      }
+    }
+    await storageService.setModelDefaultsVersion(ModelService.defaultsVersion);
+  }
+
   final voiceService = VoiceService(modelService);
   voiceService.ttsSpeed = storageService.ttsSpeed;
   _applyVoiceSettings(voiceService, profileService);
@@ -138,7 +157,7 @@ void main() async {
         ChangeNotifierProvider<PresenceService>.value(value: presenceService),
         ChangeNotifierProvider<AmbientService>.value(value: ambientService),
       ],
-      child: BotDersApp(modelsReady: modelService.areModelsReady),
+      child: BotDersApp(modelsReady: modelService.areModelsReady, keepTts: keepTts, keepStt: keepStt),
     ),
   );
 }
@@ -147,13 +166,20 @@ void _applyVoiceSettings(VoiceService voice, ProfileService profiles) {
   final p = profiles.profile;
   voice.speechThresholdDb = p.conversation.micThresholdDb;
   voice.speechVolume = p.conversation.speechVolume;
+  voice.adaptiveThreshold = p.conversation.micAdaptive;
+  voice.silenceMs = p.conversation.silenceMs;
+  voice.maxListenSec = p.conversation.maxListenSec;
+  voice.noiseSuppress = p.conversation.noiseSuppress;
+  voice.voicePitch = p.conversation.voicePitch;
   final wantAuto = p.feature('autoListen');
   if (voice.autoListen != wantAuto) voice.autoListen = wantAuto;
 }
 
 class BotDersApp extends StatelessWidget {
   final bool modelsReady;
-  const BotDersApp({super.key, required this.modelsReady});
+  final String? keepTts;
+  final String? keepStt;
+  const BotDersApp({super.key, required this.modelsReady, this.keepTts, this.keepStt});
 
   @override
   Widget build(BuildContext context) {
@@ -168,13 +194,15 @@ class BotDersApp extends StatelessWidget {
         ),
         useMaterial3: true,
       ),
-      home: modelsReady ? const HomeScreen() : const _SetupWrapper(),
+      home: modelsReady ? const HomeScreen() : _SetupWrapper(keepTts: keepTts, keepStt: keepStt),
     );
   }
 }
 
 class _SetupWrapper extends StatefulWidget {
-  const _SetupWrapper();
+  final String? keepTts;
+  final String? keepStt;
+  const _SetupWrapper({this.keepTts, this.keepStt});
 
   @override
   State<_SetupWrapper> createState() => _SetupWrapperState();
@@ -186,6 +214,8 @@ class _SetupWrapperState extends State<_SetupWrapper> {
   @override
   Widget build(BuildContext context) {
     return ModelSetupScreen(
+      keepTts: widget.keepTts,
+      keepStt: widget.keepStt,
       onComplete: () async {
         if (_leaving) return;
         _leaving = true;

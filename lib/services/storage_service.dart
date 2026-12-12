@@ -307,6 +307,12 @@ class StorageService extends ChangeNotifier {
   /// Kaydedilmiş model seçimi (yoksa null: ilk kurulum).
   String? get savedTtsModel => _lessonTimes.get('activeTtsModel') as String?;
   String? get savedSttModel => _lessonTimes.get('activeSttModel') as String?;
+  /// Önerilen model listesinin hangi sürümü gösterildi (yeni öneriler bir kez sorulur).
+  int get modelDefaultsVersion => (_lessonTimes.get('modelDefaultsVersion', defaultValue: 0) as num).toInt();
+  Future<void> setModelDefaultsVersion(int v) async {
+    await _lessonTimes.put('modelDefaultsVersion', v);
+  }
+
   Future<void> saveModelSelection(String ttsId, String sttId) async {
     await _lessonTimes.put('activeTtsModel', ttsId);
     await _lessonTimes.put('activeSttModel', sttId);

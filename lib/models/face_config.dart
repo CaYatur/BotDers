@@ -93,6 +93,15 @@ class FaceConfig {
   double mouthWidth; // genişliğe oran
   double mouthY; // yüksekliğe oran
   double mouthThickness; // yüksekliğe oran
+  double mouthSmile; // gülüş kavisi çarpanı 0..2 (0 düz, 1 normal, 2 kocaman gülüş)
+  double mouthTalk; // konuşurken ne kadar açılacağı 0.2..1.5
+  double mouthRestOpen; // dururken hafif aralık 0..0.6
+  double mouthDepth; // açık ağzın derinliği (dikey uzama) 0.5..2
+  double mouthOffsetX; // yatay kaydırma -0.25..0.25
+  bool mouthAutoInner; // ağız içi rengi arka plandan otomatik
+  Color mouthInnerColor;
+  bool mouthTongue; // açık ağızda dil
+  bool mouthGlow; // ağız da gözler gibi parlasın
 
   // Yanaklar ve efektler
   bool cheeks;
@@ -169,6 +178,15 @@ class FaceConfig {
     this.mouthWidth = 0.20,
     this.mouthY = 0.76,
     this.mouthThickness = 0.03,
+    this.mouthSmile = 1.0,
+    this.mouthTalk = 0.7,
+    this.mouthRestOpen = 0.0,
+    this.mouthDepth = 1.0,
+    this.mouthOffsetX = 0.0,
+    this.mouthAutoInner = true,
+    this.mouthInnerColor = const Color(0xFF061238),
+    this.mouthTongue = true,
+    this.mouthGlow = false,
     this.cheeks = true,
     this.cheekColor = const Color(0x66FF6FA8),
     this.glow = true,
@@ -275,6 +293,15 @@ class FaceConfig {
         'mouthWidth': mouthWidth,
         'mouthY': mouthY,
         'mouthThickness': mouthThickness,
+        'mouthSmile': mouthSmile,
+        'mouthTalk': mouthTalk,
+        'mouthRestOpen': mouthRestOpen,
+        'mouthDepth': mouthDepth,
+        'mouthOffsetX': mouthOffsetX,
+        'mouthAutoInner': mouthAutoInner,
+        'mouthInnerColor': colorToHex(mouthInnerColor),
+        'mouthTongue': mouthTongue,
+        'mouthGlow': mouthGlow,
         'cheeks': cheeks,
         'cheekColor': colorToHex(cheekColor),
         'glow': glow,
@@ -343,6 +370,15 @@ class FaceConfig {
       mouthWidth: _d(j['mouthWidth'], d.mouthWidth).clamp(0.05, 0.6),
       mouthY: _d(j['mouthY'], d.mouthY).clamp(0.5, 0.95),
       mouthThickness: _d(j['mouthThickness'], d.mouthThickness).clamp(0.005, 0.08),
+      mouthSmile: _d(j['mouthSmile'], d.mouthSmile).clamp(0.0, 2.0),
+      mouthTalk: _d(j['mouthTalk'], d.mouthTalk).clamp(0.2, 1.5),
+      mouthRestOpen: _d(j['mouthRestOpen'], d.mouthRestOpen).clamp(0.0, 0.6),
+      mouthDepth: _d(j['mouthDepth'], d.mouthDepth).clamp(0.5, 2.0),
+      mouthOffsetX: _d(j['mouthOffsetX'], d.mouthOffsetX).clamp(-0.25, 0.25),
+      mouthAutoInner: _b(j['mouthAutoInner'], d.mouthAutoInner),
+      mouthInnerColor: colorFromHex(j['mouthInnerColor'], d.mouthInnerColor),
+      mouthTongue: _b(j['mouthTongue'], d.mouthTongue),
+      mouthGlow: _b(j['mouthGlow'], d.mouthGlow),
       cheeks: _b(j['cheeks'], d.cheeks),
       cheekColor: colorFromHex(j['cheekColor'], d.cheekColor),
       glow: _b(j['glow'], d.glow),
