@@ -80,7 +80,7 @@ class TtsVoiceModel {
 
   /// EMA Lightning, Okur ya da Ahenk Cep: sherpa yerine uygulamanın kendi motoruyla çalışır,
   /// eSpeak verisi gerekmez.
-  bool get isLetterVoice => EmaVoiceFiles.kindOf(engine) != null;
+  bool get isLetterVoice => EmaVoiceFiles.kindOf(engine) != null || engine == 'tinyvoca';
   bool get isRawPiper => !isKokoro && !isLetterVoice && onnxUrl != null && configUrl != null;
 }
 
@@ -241,6 +241,33 @@ class ModelService extends ChangeNotifier {
       speakerId: 2,
     ),
     TtsVoiceModel(
+      id: 'tr_TR-tiny-voca',
+      name: 'Tiny-Voca Kadın',
+      description: 'Küçük ve hızlı kadın sesi (~21 MB). Tiny-Voca Turkish, oddadmix, Apache-2.0',
+      archiveUrl: '',
+      extractedDir: 'tiny-voca',
+      onnxFile: 'model.onnx',
+      sizeMb: 21,
+      engine: 'tinyvoca',
+      speakerId: 1,
+      files: {
+        'model.onnx': 'https://huggingface.co/oddadmix/tiny-voca-turkish/resolve/main/onnx/model.onnx',
+      },
+    ),
+    TtsVoiceModel(
+      id: 'tr_TR-tiny-voca-erkek',
+      name: 'Tiny-Voca Erkek',
+      description: 'Tiny-Voca erkek sesi (aynı model)',
+      archiveUrl: '',
+      extractedDir: 'tiny-voca',
+      onnxFile: 'model.onnx',
+      sizeMb: 21,
+      isVirtual: true,
+      baseModelId: 'tr_TR-tiny-voca',
+      engine: 'tinyvoca',
+      speakerId: 0,
+    ),
+    TtsVoiceModel(
       id: 'tr_TR-fahrettin-medium',
       name: 'Fahrettin Medium',
       description: 'Kalın erkek sesi (~65 MB)',
@@ -348,6 +375,8 @@ class ModelService extends ChangeNotifier {
     'tr_TR-ahenk-cep',
     'tr_TR-ahenk-cep-neseli',
     'tr_TR-ahenk-cep-sakin',
+    'tr_TR-tiny-voca',
+    'tr_TR-tiny-voca-erkek',
     'tr_TR-fahrettin-medium',
     'tr_TR-robotik',
   ];

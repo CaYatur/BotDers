@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:sherpa_onnx/sherpa_onnx.dart' as sherpa;
 
 import 'ema_tts.dart';
+import 'tiny_voca.dart';
 
 /// Ses modellerine giden yollar ve ayarlar. Hem ana iş parçacığında hem de arka plandaki
 /// işçide aynı yapılandırma kullanılır.
@@ -83,6 +84,7 @@ class SherpaPaths {
   TtsEngine createTts() {
     final ema = EmaVoiceFiles.kindOf(ttsEngine);
     if (ema != null) return EmaEngine(EmaTts.open(ttsModel, ema, style: ttsSid));
+    if (ttsEngine == 'tinyvoca') return TinyVocaEngine(TinyVocaTts.open(ttsModel, voice: ttsSid));
     return SherpaEngine(_createSherpaTts(), ttsSid);
   }
 
@@ -163,6 +165,17 @@ class EmaEngine implements TtsEngine {
 
   @override
   TtsAudio generate(String text, double speed) => TtsAudio(tts.generate(text, speed: speed), EmaTts.sampleRate);
+
+  @override
+  void free() => tts.free();
+}
+
+class TinyVocaEngine implements TtsEngine {
+  final TinyVocaTts tts;
+  TinyVocaEngine(this.tts);
+
+  @override
+  TtsAudio generate(String text, double speed) => TtsAudio(tts.generate(text, speed: speed), TinyVocaTts.sampleRate);
 
   @override
   void free() => tts.free();

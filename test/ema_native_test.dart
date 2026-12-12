@@ -2,13 +2,16 @@
 //
 //   ORT_TEST_MODEL=/yol/tiny.onnx     küçük bir deneme modeli (a*2, b+1)
 //   EMA_MODELS_DIR=/yol/modeller      içinde ema-lightning, okur-tts, ahenk-cep klasörleri
+//   TINY_VOCA_DIR=/yol/tiny-voca     içinde model.onnx
 //   EMA_OUT=/yol/cikti                üretilen sesler (wav) ve karşılaştırma dosyaları
 //
 // Linux'ta LD_LIBRARY_PATH, sherpa_onnx_linux'un libonnxruntime.so klasörünü göstermelidir.
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:bot_ders/services/ema_tts.dart';
 import 'package:bot_ders/services/ort/ort.dart';
+import 'package:bot_ders/services/tiny_voca.dart';
 import 'package:bot_ders/services/wav_encoder.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -87,4 +90,70 @@ void main() {
         ? 'EMA_MODELS_DIR/$dir yok'
         : false, timeout: const Timeout(Duration(minutes: 5)));
   }
+
+  test('Tiny-Voca ses birimlerini karşılaştırma için yazar', () {
+    final out = Directory(env['EMA_OUT']!)..createSync(recursive: true);
+    final lines = <String>[];
+    for (final t in g2pSentences) {
+      final r = TinyVocaFrontend.phonemize(t);
+      lines.add(jsonEncode({'text': t, 'symbols': r?.$1 ?? [], 'stress': r?.$2 ?? []}));
+    }
+    File('${out.path}/tinyvoca_g2p.jsonl').writeAsStringSync('${lines.join('\n')}\n');
+  }, skip: env['EMA_OUT'] == null ? 'EMA_OUT verilmedi' : false);
+
+  for (final (name, voice) in [('tinyvoca_erkek', 0), ('tinyvoca_kadin', 1)]) {
+    test('$name gerçek modelle konuşur', () {
+      final out = Directory(env['EMA_OUT'] ?? '${Directory.systemTemp.path}/ema_out')..createSync(recursive: true);
+      final watch = Stopwatch()..start();
+      final tts = TinyVocaTts.open(env['TINY_VOCA_DIR']!, voice: voice);
+      final openMs = watch.elapsedMilliseconds;
+      for (var i = 0; i < sentences.length; i++) {
+        watch.reset();
+        final audio = tts.generate(sentences[i]);
+        final ms = watch.elapsedMilliseconds;
+        final secs = audio.length / TinyVocaTts.sampleRate;
+        var peak = 0.0;
+        for (final v in audio) {
+          expect(v.isNaN, isFalse);
+          if (v.abs() > peak) peak = v.abs();
+        }
+        // ignore: avoid_print
+        print('$name #$i: ${secs.toStringAsFixed(2)} sn ses, $ms ms, tepe ${peak.toStringAsFixed(3)}, açılış $openMs ms');
+        expect(secs, greaterThan(1.0));
+        expect(secs, lessThan(15.0));
+        expect(peak, greaterThan(0.02));
+        File('${out.path}/${name}_$i.wav').writeAsBytesSync(encodeWav(audio, TinyVocaTts.sampleRate));
+      }
+      tts.free();
+    }, skip: env['TINY_VOCA_DIR'] == null ? 'TINY_VOCA_DIR verilmedi' : false, timeout: const Timeout(Duration(minutes: 5)));
+  }
 }
+
+/// eSpeak ile karşılaştırılan cümleler (Tiny-Voca'nın kendi ön ucu eSpeak kullanır).
+const g2pSentences = [
+  'Merhaba, ben İZCAN.',
+  'Bugün ilk dersimiz matematik.',
+  'Teneffüs bitti, herkes sınıfına dönsün.',
+  'Sence gökyüzü neden mavi görünüyor?',
+  'Öğretmenimiz kitaplarımızı getirmemizi söyledi.',
+  'Ağaçların yaprakları sonbaharda sararır.',
+  'Kalemini çantana koymayı unutma!',
+  'Güneş doğudan doğar, batıdan batar.',
+  'Kedi ile köpek bahçede oynuyor.',
+  'Bilgisayar laboratuvarına gidiyoruz.',
+  'Dağın tepesinde soğuk bir rüzgâr esiyordu.',
+  'Haydi, birlikte şarkı söyleyelim.',
+  'Saat on ikide öğle yemeği var.',
+  'İstanbul, Türkiye\'nin en kalabalık şehridir.',
+  'Kütüphanede sessiz olmalıyız.',
+  'Yarın hava güneşli ve sıcak olacak.',
+  'Çocuklar, ödevlerinizi yaptınız mı?',
+  'Doğum günün kutlu olsun, nice mutlu yıllara!',
+  'Kırmızı, sarı ve yeşil renkli balonlar uçuyor.',
+  'Uzay boşluğunda ses yayılmaz.',
+  'Lütfen sıraya geçin ve sessizce bekleyin.',
+  'Kâğıt, makas ve yapıştırıcı getirin.',
+  'Hikâyeyi dikkatle dinlediniz mi?',
+  'Ben bir robotum ama sizinle konuşmayı çok seviyorum.',
+  'Gel, kitap okuyalım.',
+];
