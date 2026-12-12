@@ -30,6 +30,9 @@ void main() {
     expect(ipa('olmalıyız'), 'o ɫ m a ɫ ˈɯ j ɯ z');
     expect(ipa('unutma'), 'u n ˈu t m a');
     expect(ipa('ben'), 'b e n');
+    expect(ipa('hangi'), 'h a n ɡ ˈi');
+    expect(ipa('sevdiğim'), 's e v d i j ˈi m');
+    expect(ipa('donunca'), 'd o n u n dʒ ˈa');
     expect(ipa('öğretmenimiz'), 'øː r e t m ˈe n i m i z');
     expect(ipa('ödevlerinizi'), 'ø d e v l ˈe r i n i z i');
     expect(ipa('getirmemizi'), 'ɟ e t i r m ˈe m i z i');

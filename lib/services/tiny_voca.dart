@@ -62,7 +62,8 @@ class TinyVocaFrontend {
   ///
   /// Kurallar, eSpeak NG'nin Türkçe sesinin gerçekte ürettiğiyle karşılaştırılarak seçildi:
   /// k hiç inceltilmez; g ince ünlüden önce ɟ olur (kalın ünlüden sonra gelirse g kalır: bugün);
-  /// l, kendinden sonraki (yoksa önceki) ünlü kalınsa ɫ olur; ğ önceki ünlüyü uzatır, "eği" ise "eji" okunur;
+  /// ğ, e ya da i ile ünlü arasında j okunur (yemeği, sevdiğim);
+  /// l, kendinden sonraki (yoksa önceki) ünlü kalınsa ɫ olur; ğ önceki ünlüyü uzatır;
   /// k ve g'den sonraki â, û kısa okunur (g yine incelir: rüzgâr).
   static (List<String>, List<int>) word(String w) {
     final out = <String>[];
@@ -77,7 +78,7 @@ class TinyVocaFrontend {
       final ch = chars[i];
       if (ch == 'ğ') {
         final next = i + 1 < chars.length ? chars[i + 1] : '';
-        if (out.isNotEmpty && out.last == 'e' && _vowelOf.containsKey(next)) {
+        if (out.isNotEmpty && (out.last == 'e' || out.last == 'i') && _vowelOf.containsKey(next)) {
           add('j', i);
           continue;
         }
@@ -108,7 +109,7 @@ class TinyVocaFrontend {
       final p = out[i];
       if (p == 'ɡ') {
         final next = i + 1 < out.length && _isVowel(out[i + 1]) ? out[i + 1] : null;
-        final prev = i > 0 && _isVowel(out[i - 1]) ? out[i - 1] : null;
+        final prev = _prevVowel(out, i);
         final circumflex = from[i] + 1 < chars.length && 'âû'.contains(chars[from[i] + 1]);
         final front = next != null && _front.contains(next);
         final afterBack = prev != null && !_front.contains(prev);
@@ -152,7 +153,7 @@ class TinyVocaFrontend {
     RegExp('(?<=$_anyV)n$_iV' 'z($_iV|[ae]|d[ae]|d[ae]n|$_iV' 'n|l[ae])?\$'), // odası-nızı
     RegExp('y$_iV' '[mz]\$'), // olmalı-yız
     RegExp('[dt]$_iV' 'r\$'), // şehri-dir
-    RegExp('(?<=[^aeıioöuüâîû])[cç][ae]\$'), // sen-ce, sessiz-ce, bah-çe
+    RegExp('(?<![ıiuü]n)(?<=[^aeıioöuüâîû])[cç][ae]\$'), // sen-ce, sessiz-ce, bah-çe (donunca değil)
     RegExp('(?<=[^aeıioöuüâîû])l[ae]\$'), // dikkat-le, sizin-le, öğ-le
   ];
 
