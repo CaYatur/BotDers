@@ -32,6 +32,7 @@ class ProfileService extends ChangeNotifier {
   BotProfile get profile => _profile;
   String get botName => _profile.botName;
   bool feature(String key) => _profile.feature(key);
+  bool featureSetting(String key) => _profile.featureSetting(key);
 
   String get songsDir => '${_storage.dataPath}${Platform.pathSeparator}songs';
   String get imagesDir => '${_storage.dataPath}${Platform.pathSeparator}images';

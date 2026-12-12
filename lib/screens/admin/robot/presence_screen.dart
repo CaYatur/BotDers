@@ -40,7 +40,7 @@ class PresenceScreen extends StatelessWidget {
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('Kamerayla selamla'),
-              value: p.feature('presenceCamera'),
+              value: p.featureSetting('presenceCamera'),
               onChanged: (v) => profiles.update((pp) => pp.features['presenceCamera'] = v),
             ),
             Text('Durum: ${presence.status}'
@@ -249,7 +249,7 @@ class PresenceScreen extends StatelessWidget {
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('Sensörle selamla'),
-              value: p.feature('presenceSensor'),
+              value: p.featureSetting('presenceSensor'),
               onChanged: (v) => profiles.update((pp) => pp.features['presenceSensor'] = v),
             ),
             DropdownButtonFormField<String>(

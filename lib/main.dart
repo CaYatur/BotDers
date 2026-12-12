@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:window_manager/window_manager.dart';
+import 'models/bot_profile.dart';
 import 'services/storage_service.dart';
 import 'services/voice_service.dart';
 import 'services/schedule_service.dart';
@@ -22,6 +23,7 @@ import 'screens/model_setup_screen.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  BotProfile.aiSupported = Platform.isWindows || Platform.isLinux || Platform.isMacOS;
 
   // Initialize window manager for Windows
   if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {

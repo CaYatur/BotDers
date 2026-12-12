@@ -23,7 +23,7 @@ class InteractionScreen extends StatelessWidget {
           contentPadding: EdgeInsets.zero,
           title: Text(title),
           subtitle: subtitle == null ? null : Text(subtitle),
-          value: p.feature(key),
+          value: p.featureSetting(key),
           onChanged: (v) => profiles.update((pp) => pp.features[key] = v),
         );
 

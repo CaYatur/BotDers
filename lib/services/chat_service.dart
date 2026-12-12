@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
+import 'ollama_service.dart';
 import '../models/bot_profile.dart';
 import '../models/face_config.dart';
 import '../models/student.dart';
@@ -120,8 +121,8 @@ class ChatService extends ChangeNotifier {
   }
 
   /// Bir cümleyi söyler; yer tutucuları doldurur, yüz ifadesini ayarlar, bitene kadar bekler.
-  Future<void> say(String text, {Emotion emotion = Emotion.happy}) async {
-    final filled = _profiles.fill(text);
+  Future<void> say(String text, {Emotion emotion = Emotion.happy, bool fill = true}) async {
+    final filled = fill ? _profiles.fill(text) : text;
     _lastBotMessage = filled;
     _lastSpoken = filled;
     _robot.setEmotion(emotion, hold: Duration(milliseconds: 2500 + filled.length * 70));
@@ -254,6 +255,43 @@ class ChatService extends ChangeNotifier {
     return bestMatch<String>(input, morePhrases, (w) => [w], threshold: 0.84) != null;
   }
 
+  // ---- Yapay zekâ (Ollama) sohbeti ----
+  final List<Map<String, String>> _aiHistory = [];
+  DateTime _aiLast = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// Yapay zekâ sohbet geçmişini siler (ayar değişince ya da "baştan başla" denince).
+  void resetAiHistory() => _aiHistory.clear();
+
+  Future<void> _handleAi(String text) async {
+    final s = _p.ai;
+    if (DateTime.now().difference(_aiLast) > Duration(minutes: s.forgetAfterMin)) _aiHistory.clear();
+    _aiLast = DateTime.now();
+    lastMatchInfo = 'Yapay zekâ: ${s.model}';
+    _robot.setEmotion(Emotion.thinking, hold: Duration(seconds: s.timeoutSec));
+    notifyListeners();
+    stats?.event('ai');
+    String reply;
+    try {
+      reply = await OllamaService.chat(botName: _p.botName, settings: s, history: _aiHistory, userText: text);
+    } catch (e) {
+      debugPrint('Ollama: $e');
+      lastMatchInfo = 'Yapay zekâya ulaşılamadı: $e';
+      await say(s.offlineMessage, emotion: Emotion.sad, fill: false);
+      return;
+    }
+    if (reply.isEmpty) {
+      await say('Bunu tam anlayamadım, başka türlü sorar mısın?', emotion: Emotion.confused, fill: false);
+      return;
+    }
+    _aiHistory
+      ..add({'role': 'user', 'content': text})
+      ..add({'role': 'assistant', 'content': reply});
+    final keep = s.historyTurns * 2;
+    if (_aiHistory.length > keep) _aiHistory.removeRange(0, _aiHistory.length - keep);
+    _aiLast = DateTime.now();
+    await say(reply, emotion: Emotion.happy, fill: false);
+  }
+
   Future<void> _process(String text, {required bool fromText}) async {
     String cleanedText = text.replaceAll(RegExp(r'[.,!?;:]+$'), '').trim();
     cleanedText = cleanedText.replaceAll(RegExp(r'^[.,!?;:]+'), '').trim();
@@ -290,6 +328,13 @@ class ChatService extends ChangeNotifier {
 
     _robot.markInteraction();
     if (_p.feature('wakeWord')) _robot.openSession(_p.conversation.sessionSeconds);
+
+    // Yapay zekâ sohbet modu: diğer her şey devre dışı, yalnızca modelle konuşulur.
+    if (_p.aiActive) {
+      _chatState = ChatState.idle;
+      await _handleAi(cleanedText);
+      return;
+    }
     _checkSessionTimeout();
 
     final normalizedInput = TextMatcher.trLower(cleanedText).trim();

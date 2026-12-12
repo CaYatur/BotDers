@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../services/storage_service.dart';
+import 'robot/ai_chat_screen.dart';
 import 'robot/announcements_screen.dart';
 import 'robot/birthdays_screen.dart';
 import 'robot/conversation_screen.dart';
@@ -215,6 +216,12 @@ class AdminPanelScreen extends StatelessWidget {
           subtitle: 'Okul şarkısı ve diğer şarkılar',
           color: const Color(0xFFAD1457),
           onTap: () => go(const MusicScreen())),
+      _buildMenuCard(context,
+          icon: Icons.psychology,
+          title: 'Yapay Zekâ Sohbeti',
+          subtitle: 'Bilgisayarda Ollama modeliyle serbest konuşma',
+          color: const Color(0xFF00695C),
+          onTap: () => go(const AiChatScreen())),
       _buildMenuCard(context,
           icon: Icons.record_voice_over,
           title: 'Konuşma ve Dinleme',

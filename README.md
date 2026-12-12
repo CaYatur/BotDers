@@ -98,7 +98,7 @@ Aynı Wi‑Fi'daki bir telefon veya bilgisayardan tarayıcıyla açılır (adres
 - **Akıllı Gürültü ve Sessizlik Filtresi:** Ortam seslerini süzer, konuşma bitiminde otomatik algılama ve işlem yapar.
 
 ### 🔊 2. Doğal Türkçe Ses Sentezi (TTS)
-- **Piper VITS Modelleri:** Yüksek kaliteli Türkçe ses modelleri (`DFKI Medium`, `Fettah Medium`, `Fahrettin Medium`).
+- **Piper VITS Modelleri:** Yüksek kaliteli Türkçe ses modelleri (`DFKI Medium`, `Fettah Medium`, `İlkız Medium`, `Fahrettin Medium`).
 - **Robotik Ses Efekti:** Dijital ring modulation ve bit-crush algoritmaları ile özel robotik ses modu.
 - **Hız ve Ton Kontrolü:** Konuşma hızını 0.5x - 2.0x arasında ayarlayabilme.
 

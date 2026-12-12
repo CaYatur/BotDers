@@ -147,7 +147,7 @@ class _GamesScreenState extends State<GamesScreen> {
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('Sayı tahmin oyunu açık'),
-              value: p.feature('guessGame'),
+              value: p.featureSetting('guessGame'),
               onChanged: (v) => profiles.update((pp) => pp.features['guessGame'] = v),
             ),
             LabeledSlider(

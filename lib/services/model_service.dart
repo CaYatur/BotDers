@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'piper_patch.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:archive/archive.dart';
@@ -39,6 +40,10 @@ class TtsVoiceModel {
   final int sizeMb;
   final bool isVirtual; // virtual = reuses another model's files
   final String? baseModelId; // which model it reuses
+  /// Ham Piper sesi (Hugging Face): model ve ayar dosyası ayrı indirilir,
+  /// cihazda sherpa-onnx'e uygun hale getirilir.
+  final String? onnxUrl;
+  final String? configUrl;
 
   const TtsVoiceModel({
     required this.id,
@@ -50,7 +55,11 @@ class TtsVoiceModel {
     required this.sizeMb,
     this.isVirtual = false,
     this.baseModelId,
+    this.onnxUrl,
+    this.configUrl,
   });
+
+  bool get isRawPiper => onnxUrl != null && configUrl != null;
 }
 
 class SttModelOption {
@@ -81,7 +90,7 @@ class ModelService extends ChangeNotifier {
     TtsVoiceModel(
       id: 'tr_TR-dfki-medium',
       name: 'DFKI Medium',
-      description: 'Tok, yetişkin erkek sesi (~65 MB)',
+      description: 'Net, anlaşılır erkek sesi; önerilen (~65 MB)',
       archiveUrl: 'https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-tr_TR-dfki-medium.tar.bz2',
       extractedDir: 'vits-piper-tr_TR-dfki-medium',
       onnxFile: 'tr_TR-dfki-medium.onnx',
@@ -90,11 +99,22 @@ class ModelService extends ChangeNotifier {
     TtsVoiceModel(
       id: 'tr_TR-fettah-medium',
       name: 'Fettah Medium',
-      description: 'Daha ince, net ve sıcak ses; çocuklar için önerilen (~65 MB)',
+      description: 'Daha ince ve sıcak ses (~65 MB)',
       archiveUrl: 'https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-tr_TR-fettah-medium.tar.bz2',
       extractedDir: 'vits-piper-tr_TR-fettah-medium',
       onnxFile: 'tr_TR-fettah-medium.onnx',
       sizeMb: 65,
+    ),
+    TtsVoiceModel(
+      id: 'tr_TR-ilkiz-medium',
+      name: 'İlkız Medium',
+      description: 'Açık ve yumuşak kadın sesi (~70 MB)',
+      archiveUrl: '',
+      extractedDir: 'piper-tr_TR-ilkiz-medium',
+      onnxFile: 'ilkiz.onnx',
+      sizeMb: 70,
+      onnxUrl: 'https://huggingface.co/ilkeraktuna/piper-tts-tr-ilkiz-medium/resolve/main/ilkiz.onnx',
+      configUrl: 'https://huggingface.co/ilkeraktuna/piper-tts-tr-ilkiz-medium/resolve/main/ilkiz.onnx.json',
     ),
     TtsVoiceModel(
       id: 'tr_TR-fahrettin-medium',
@@ -181,8 +201,8 @@ class ModelService extends ChangeNotifier {
   String _modelsPath = '';
   String get modelsPath => _modelsPath;
 
-  /// Kurulumda önerilen konuşma sesi: çocuklar için daha ince ve net ses.
-  static const String recommendedTtsId = 'tr_TR-fettah-medium';
+  /// Kurulumda önerilen konuşma sesi (DFKI: denemelerde en anlaşılır çıkan ses).
+  static const String recommendedTtsId = 'tr_TR-dfki-medium';
 
   /// En iyi ses tanıma (belleği yeten cihazlarda önerilir).
   static const String bestSttId = 'whisper-turbo';
@@ -194,7 +214,7 @@ class ModelService extends ChangeNotifier {
   static const int turboMinRamMb = 3300;
 
   static const List<String> ttsPreference = [
-    'tr_TR-fettah-medium', 'tr_TR-dfki-medium', 'tr_TR-fahrettin-medium', 'tr_TR-robotik'
+    'tr_TR-dfki-medium', 'tr_TR-fettah-medium', 'tr_TR-ilkiz-medium', 'tr_TR-fahrettin-medium', 'tr_TR-robotik'
   ];
   static const List<String> sttPreference = ['whisper-turbo', 'whisper-small', 'whisper-base', 'whisper-tiny'];
 
@@ -224,7 +244,7 @@ class ModelService extends ChangeNotifier {
   String _activeSttId = recommendedSttId;
 
   /// Önerilen modeller değişince bir kez sorulsun diye sürüm numarası.
-  static const int defaultsVersion = 2;
+  static const int defaultsVersion = 3;
 
   /// Seçim değişince çağrılır (seçimi kalıcı kaydetmek için).
   void Function(String ttsId, String sttId)? onSelectionChanged;
@@ -428,7 +448,68 @@ class ModelService extends ChangeNotifier {
     }
   }
 
+  /// Piper sesleri için ortak telaffuz verisi (eSpeak NG).
+  static const String espeakDataUrl =
+      'https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/espeak-ng-data.tar.bz2';
+
+  Future<void> _downloadRawPiper(TtsVoiceModel model) async {
+    final sep = Platform.pathSeparator;
+    final dir = '$_modelsPath$sep${model.extractedDir}';
+    await Directory(dir).create(recursive: true);
+    final onnx = File('$dir$sep${model.onnxFile}');
+    final config = File('$dir$sep${model.onnxFile}.json');
+    await _downloadFile(url: model.onnxUrl!, savePath: onnx.path, modelName: 'TTS', fileName: model.onnxFile);
+    await _downloadFile(url: model.configUrl!, savePath: config.path, modelName: 'TTS', fileName: '${model.onnxFile}.json');
+
+    _currentProgress = ModelDownloadProgress(
+      modelName: 'TTS', fileName: 'Ses hazırlanıyor...',
+      bytesReceived: 0, totalBytes: 0, isExtracting: true,
+    );
+    notifyListeners();
+    await PiperPatch.apply(onnx: onnx, config: config, tokensOut: File('$dir${sep}tokens.txt'));
+
+    final espeak = Directory('$dir${sep}espeak-ng-data');
+    if (espeak.existsSync() && espeak.listSync().isNotEmpty) return;
+    // Başka bir Piper sesi kuruluysa onun verisini kopyala, yoksa indir.
+    for (final other in availableTtsModels) {
+      if (other.id == model.id || other.isVirtual) continue;
+      final src = Directory('$_modelsPath$sep${other.extractedDir}${sep}espeak-ng-data');
+      if (src.existsSync() && src.listSync().isNotEmpty) {
+        await _copyDir(src, espeak);
+        return;
+      }
+    }
+    final archivePath = '$_modelsPath${sep}espeak-ng-data.tar.bz2';
+    await _downloadFile(url: espeakDataUrl, savePath: archivePath, modelName: 'TTS', fileName: 'espeak-ng-data.tar.bz2');
+    _currentProgress = ModelDownloadProgress(
+      modelName: 'TTS', fileName: 'Arşiv çıkartılıyor...',
+      bytesReceived: 0, totalBytes: 0, isExtracting: true,
+    );
+    notifyListeners();
+    await _extractTarBz2(archivePath, dir);
+    try { await File(archivePath).delete(); } catch (_) {}
+  }
+
+  Future<void> _copyDir(Directory src, Directory dst) async {
+    await dst.create(recursive: true);
+    await for (final e in src.list(recursive: true)) {
+      final rel = e.path.substring(src.path.length);
+      if (e is File) {
+        final out = File('${dst.path}$rel');
+        await out.parent.create(recursive: true);
+        await e.copy(out.path);
+      } else if (e is Directory) {
+        await Directory('${dst.path}$rel').create(recursive: true);
+      }
+    }
+  }
+
   Future<void> _downloadAndExtractTts(TtsVoiceModel model) async {
+    if (model.isRawPiper) {
+      if (isTtsModelDownloaded(model)) return;
+      await _downloadRawPiper(model);
+      return;
+    }
     final archivePath = '$_modelsPath${Platform.pathSeparator}${model.id}.tar.bz2';
     final archiveFile = File(archivePath);
 
