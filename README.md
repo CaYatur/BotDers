@@ -100,6 +100,11 @@ Aynı Wi‑Fi'daki bir telefon veya bilgisayardan tarayıcıyla açılır (adres
 ### 🔊 2. Doğal Türkçe Ses Sentezi (TTS)
 - **Piper VITS Modelleri:** Yüksek kaliteli Türkçe ses modelleri (`DFKI Medium`, `Fettah Medium`, `İlkız Medium`, `Fahrettin Medium`).
 - **Kokoro (Türkçe):** `Kokoro Emre` (erkek) ve `Kokoro Elif` (kadın) sesleri; aynı modeli paylaşırlar. Model: [empiriolabsai/kokoro-turkish](https://huggingface.co/empiriolabsai/kokoro-turkish) (Apache-2.0).
+- **Uygulamanın kendi onnxruntime motoruyla çalışan sesler** (sherpa-onnx'in içindeki onnxruntime kullanılır, ek kütüphane gerekmez):
+  - `Okur` (erkek): [ahakan/okur-tts](https://huggingface.co/ahakan/okur-tts), Ahmet Hakan Beşel, CC BY 4.0.
+  - `EMA Lightning` (kadın): [canberkkkkkk/ema-lightning](https://huggingface.co/canberkkkkkk/ema-lightning), Canberk Aslan, Apache-2.0.
+  - `Ahenk Cep`, `Ahenk Cep Neşeli`, `Ahenk Cep Sakin` (kadın): [ozgurguler/ahenk-cep-tr](https://huggingface.co/ozgurguler/ahenk-cep-tr), Özgür Güler, CC BY 4.0.
+  - `Tiny-Voca Kadın` ve `Tiny-Voca Erkek`: [oddadmix/tiny-voca-turkish](https://huggingface.co/oddadmix/tiny-voca-turkish), Apache-2.0 (tiny-voca mimarisi: Muhammed Nazeem). Modelin eSpeak ön ucu yerine uygulamada kural tabanlı Türkçe okuma kullanılır.
 - **Robotik Ses Efekti:** Dijital ring modulation ve bit-crush algoritmaları ile özel robotik ses modu.
 - **Hız ve Ton Kontrolü:** Konuşma hızını 0.5x - 2.0x arasında ayarlayabilme.
 
@@ -282,6 +287,8 @@ Bu proje [MIT Lisansı](LICENSE) altında sunulmaktadır.
 ### Üçüncü Taraf Kütüphaneler & Modeller
 - [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) - Apache 2.0 Lisansı
 - [Piper VITS](https://github.com/rhasspy/piper) - MIT Lisansı
+- [EMA Lightning](https://huggingface.co/canberkkkkkk/ema-lightning) (Canberk Aslan) ve [Tiny-Voca Turkish](https://huggingface.co/oddadmix/tiny-voca-turkish) - Apache 2.0 Lisansı
+- [Okur](https://huggingface.co/ahakan/okur-tts) (Ahmet Hakan Beşel) ve [Ahenk Cep](https://huggingface.co/ozgurguler/ahenk-cep-tr) (Özgür Güler) - CC BY 4.0 Lisansı
 - [OpenAI Whisper](https://github.com/openai/whisper) - MIT Lisansı
 - [Flutter](https://flutter.dev) - BSD 3-Clause Lisansı
 

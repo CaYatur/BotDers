@@ -117,7 +117,7 @@ class VoiceService extends ChangeNotifier {
   bool _restartingStt = false;
   DateTime _lastTtsRestart = DateTime.fromMillisecondsSinceEpoch(0);
   DateTime _lastSttRestart = DateTime.fromMillisecondsSinceEpoch(0);
-  sherpa.OfflineTts? _sherpaTts;
+  TtsEngine? _sherpaTts;
   sherpa.OfflineRecognizer? _sherpaRecognizer;
   AudioPlayer _audioPlayer = AudioPlayer();
   StreamSubscription<void>? _completeSub;
@@ -231,7 +231,7 @@ class VoiceService extends ChangeNotifier {
     final sep = Platform.pathSeparator;
     return SherpaPaths(
       withTts: _modelService.isTtsModelReady,
-      ttsModel: _modelService.ttsModelFile,
+      ttsModel: _modelService.ttsModelPath,
       ttsTokens: _modelService.ttsTokensFile,
       espeakDir: _modelService.espeakDataDir,
       lengthScale: _modelService.isRoboticVoice ? 1.8 : 1.0,
@@ -650,8 +650,7 @@ class VoiceService extends ChangeNotifier {
     }
     if (_sherpaTts == null) return null;
     try {
-      final audio = _sherpaTts!.generate(text: text, sid: _modelService.activeTtsModel.speakerId, speed: speed);
-      return TtsAudio(audio.samples, audio.sampleRate);
+      return _sherpaTts!.generate(text, speed);
     } catch (e) {
       debugPrint('TTS error: $e');
       return null;

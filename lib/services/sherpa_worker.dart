@@ -3,6 +3,9 @@ import 'dart:isolate';
 import 'package:flutter/foundation.dart';
 import 'package:sherpa_onnx/sherpa_onnx.dart' as sherpa;
 
+import 'ema_tts.dart';
+import 'tiny_voca.dart';
+
 /// Ses modellerine giden yollar ve ayarlar. Hem ana iş parçacığında hem de arka plandaki
 /// işçide aynı yapılandırma kullanılır.
 class SherpaPaths {
@@ -12,7 +15,8 @@ class SherpaPaths {
   final String espeakDir;
   final double lengthScale;
 
-  /// Konuşma motoru: 'vits' (Piper) ya da 'kokoro'.
+  /// Konuşma motoru: 'vits' (Piper), 'kokoro' ya da harf okuyan sesler için 'ema', 'okur', 'ahenk'.
+  /// Harf okuyan seslerde [ttsModel] model klasörüdür.
   final String ttsEngine;
 
   /// Kokoro'nun ses (stil) dosyası.
@@ -76,7 +80,15 @@ class SherpaPaths {
         sttThreads: (m['sttThreads'] as int?) ?? 2,
       );
 
-  sherpa.OfflineTts createTts() => sherpa.OfflineTts(sherpa.OfflineTtsConfig(
+  /// Seçili konuşma motorunu açar.
+  TtsEngine createTts() {
+    final ema = EmaVoiceFiles.kindOf(ttsEngine);
+    if (ema != null) return EmaEngine(EmaTts.open(ttsModel, ema, style: ttsSid));
+    if (ttsEngine == 'tinyvoca') return TinyVocaEngine(TinyVocaTts.open(ttsModel, voice: ttsSid));
+    return SherpaEngine(_createSherpaTts(), ttsSid);
+  }
+
+  sherpa.OfflineTts _createSherpaTts() => sherpa.OfflineTts(sherpa.OfflineTtsConfig(
         model: ttsEngine == 'kokoro'
             ? sherpa.OfflineTtsModelConfig(
                 kokoro: sherpa.OfflineTtsKokoroModelConfig(
@@ -124,6 +136,49 @@ class TtsAudio {
   final Float32List samples;
   final int sampleRate;
   TtsAudio(this.samples, this.sampleRate);
+}
+
+/// Konuşma motorlarının ortak yüzü: sherpa (Piper, Kokoro) ya da harf okuyan EMA ailesi.
+abstract class TtsEngine {
+  TtsAudio generate(String text, double speed);
+  void free();
+}
+
+class SherpaEngine implements TtsEngine {
+  final sherpa.OfflineTts tts;
+  final int sid;
+  SherpaEngine(this.tts, this.sid);
+
+  @override
+  TtsAudio generate(String text, double speed) {
+    final a = tts.generate(text: text, sid: sid, speed: speed);
+    return TtsAudio(a.samples, a.sampleRate);
+  }
+
+  @override
+  void free() => tts.free();
+}
+
+class EmaEngine implements TtsEngine {
+  final EmaTts tts;
+  EmaEngine(this.tts);
+
+  @override
+  TtsAudio generate(String text, double speed) => TtsAudio(tts.generate(text, speed: speed), EmaTts.sampleRate);
+
+  @override
+  void free() => tts.free();
+}
+
+class TinyVocaEngine implements TtsEngine {
+  final TinyVocaTts tts;
+  TinyVocaEngine(this.tts);
+
+  @override
+  TtsAudio generate(String text, double speed) => TtsAudio(tts.generate(text, speed: speed), TinyVocaTts.sampleRate);
+
+  @override
+  void free() => tts.free();
 }
 
 /// Ses sentezi ve ses tanımayı ayrı bir isolate'te çalıştırır.
@@ -269,9 +324,8 @@ class SherpaWorker {
   static void _entry(SendPort mainPort) {
     final port = ReceivePort();
     mainPort.send(port.sendPort);
-    sherpa.OfflineTts? tts;
+    TtsEngine? tts;
     sherpa.OfflineRecognizer? rec;
-    var sid = 0;
 
     port.listen((msg) {
       if (msg is! Map) return;
@@ -279,7 +333,6 @@ class SherpaWorker {
       if (cmd == 'init') {
         final paths = SherpaPaths.fromMap(msg['paths'] as Map);
         final role = msg['role'] as String? ?? 'both';
-        sid = paths.ttsSid;
         try {
           sherpa.initBindings();
         } catch (_) {}
@@ -287,6 +340,7 @@ class SherpaWorker {
           try {
             tts = paths.createTts();
           } catch (e) {
+            debugPrint('Konuşma motoru açılamadı: $e');
             tts = null;
           }
         }
@@ -300,7 +354,7 @@ class SherpaWorker {
         mainPort.send({'cmd': 'ready', 'tts': tts != null, 'stt': rec != null});
       } else if (cmd == 'tts') {
         try {
-          final audio = tts!.generate(text: msg['text'] as String, sid: sid, speed: (msg['speed'] as num).toDouble());
+          final audio = tts!.generate(msg['text'] as String, (msg['speed'] as num).toDouble());
           mainPort.send({
             'id': msg['id'],
             'ok': true,
