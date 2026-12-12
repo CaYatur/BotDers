@@ -1,0 +1,71 @@
+name: Ses motoru denemesi (geçici)
+
+on:
+  push:
+    branches: [ses-adaylari]
+    paths: ['.github/workflows/ses-deneme.yml']
+
+jobs:
+  deneme:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: izcan-onnx-sesler
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.27.4'
+          channel: stable
+      - name: Modelleri indir
+        run: |
+          set -e
+          M=$RUNNER_TEMP/models
+          get() { mkdir -p "$M/$1"; curl -fsSL -o "$M/$1/$2" "$3"; echo "$(stat -c %s "$M/$1/$2") $1/$2"; }
+          B=https://huggingface.co/spaces/mrfakename/ema-lightning-webgpu/resolve/main/onnx
+          get ema-lightning text.onnx $B/text.onnx
+          get ema-lightning sound.onnx $B/sound.onnx
+          get ema-lightning decoder.onnx $B/decoder.onnx
+          B=https://huggingface.co/ahakan/okur-tts/resolve/main/onnx
+          get okur-tts text.onnx $B/text.6a21984ac693.onnx
+          get okur-tts sample.onnx $B/sample.3c2a91ee5faa.onnx
+          get okur-tts decoder.onnx $B/decoder.8f42fa31155e.onnx
+          B=https://huggingface.co/ozgurguler/ahenk-cep-tr/resolve/main/onnx
+          get ahenk-cep text.onnx $B/text.f16.onnx
+          get ahenk-cep cond.onnx $B/cond.f16.onnx
+          get ahenk-cep step.onnx $B/step.f16.onnx
+          get ahenk-cep decoder.onnx $B/decoder.f16.onnx
+      - run: flutter pub get
+      - name: Tüm testler
+        run: flutter test
+      - name: Gerçek modellerle Dart motoru
+        run: |
+          set -e
+          echo "tiny model"
+          pip install -q onnx onnxruntime numpy
+          python3 - <<'P'
+          import onnx
+          from onnx import helper, TensorProto
+          a=helper.make_tensor_value_info('a',TensorProto.FLOAT,[1,'N']); b=helper.make_tensor_value_info('b',TensorProto.INT64,[1,'N'])
+          y=helper.make_tensor_value_info('y',TensorProto.FLOAT,[1,'N']); z=helper.make_tensor_value_info('z',TensorProto.INT64,[1,'N'])
+          g=helper.make_graph([helper.make_node('Mul',['a','two'],['y']),helper.make_node('Add',['b','one'],['z'])],'t',[a,b],[y,z],
+            [helper.make_tensor('two',TensorProto.FLOAT,[],[2.0]),helper.make_tensor('one',TensorProto.INT64,[],[1])])
+          m=helper.make_model(g,opset_imports=[helper.make_opsetid('',17)]); m.ir_version=8; onnx.save(m,'/tmp/tiny.onnx')
+          P
+          LIB=$(find / -path "*sherpa_onnx_linux-*/linux/x64" -type d 2>/dev/null | head -1)
+          echo "lib: $LIB"
+          LD_LIBRARY_PATH=$LIB ORT_TEST_MODEL=/tmp/tiny.onnx EMA_MODELS_DIR=$RUNNER_TEMP/models EMA_OUT=$RUNNER_TEMP/out \
+            flutter test test/ema_native_test.dart --reporter expanded
+      - name: Python ile karşılaştır
+        run: python3 tools/ema_ref.py $RUNNER_TEMP/models $RUNNER_TEMP/out
+      - name: Whisper ne duyuyor
+        run: |
+          pip install -q faster-whisper
+          python3 - <<'P'
+          import glob, os
+          from faster_whisper import WhisperModel
+          m = WhisperModel("small", device="cpu", compute_type="int8")
+          for f in sorted(glob.glob(os.environ["RUNNER_TEMP"] + "/out/*.wav")):
+              segs, _ = m.transcribe(f, language="tr", beam_size=5)
+              print(os.path.basename(f), "=>", " ".join(s.text.strip() for s in segs))
+          P
