@@ -50,4 +50,62 @@ void main() {
     expect(tokens.readAsStringSync(), '  3\n! 4\na 14\n');
     await dir.delete(recursive: true);
   });
+
+  test('mevcut bilgi alanları okunur, olanlar tekrar eklenmez', () async {
+    final dir = await Directory.systemTemp.createTemp('onnxmeta');
+    // ir_version (alan 1, varint), producer_name (alan 2), graph (alan 7) ve bir bilgi alanı
+    final head = <int>[0x08, 7, 0x12, 3, 0x61, 0x62, 0x63, 0x3A, 4, 1, 2, 3, 4];
+    final onnx = File('${dir.path}/m.onnx')
+      ..writeAsBytesSync([...head, ...PiperPatch.encodeMetadata({'language': 'Turkish'})]);
+    expect(await OnnxMetadata.read(onnx), {'language': 'Turkish'});
+    await OnnxMetadata.addOnce(onnx, {'language': 'Türkçe', 'voice': 'tr'});
+    expect(await OnnxMetadata.read(onnx), {'language': 'Turkish', 'voice': 'tr'});
+    final len = onnx.lengthSync();
+    await OnnxMetadata.addOnce(onnx, {'other': 'x'});
+    expect(onnx.lengthSync(), len);
+    await dir.delete(recursive: true);
+  });
+
+  group('Kokoro', () {
+    final kcfg = {
+      'vocab': {';': 1, ' ': 16, 'h': 50, 'l': 54, 'ɡ': 92},
+    };
+
+    test('tokens.txt sözlük sırasıyla ve eSpeak harfleri eşlenmiş', () {
+      expect(KokoroPatch.tokensFor(kcfg), '; 1\n  16\nh 50\nl 54\nɡ 92\ng 92\nɫ 54\nʎ 54\nɦ 50\n');
+    });
+
+    test('bilgi alanları sherpa-onnx Kokoro motoruna uygun', () {
+      final m = KokoroPatch.metadata();
+      expect(m['model_type'], 'kokoro');
+      expect(m['sample_rate'], '24000');
+      expect(m['voice'], 'tr');
+      expect(m['style_dim'], '510,1,256');
+      expect(m['speaker_names'], 'elif,emre');
+      expect(m['version'], '1');
+    });
+
+    test('ses dosyaları birleştirilir, bozuk boyut reddedilir', () async {
+      final dir = await Directory.systemTemp.createTemp('kokoro');
+      final onnx = File('${dir.path}/model.onnx')..writeAsBytesSync([0x08, 7]);
+      final cfg = File('${dir.path}/config.json')..writeAsStringSync(jsonEncode(kcfg));
+      final a = File('${dir.path}/elif.bin')..writeAsBytesSync(List.filled(KokoroPatch.voiceBytes, 1));
+      final b = File('${dir.path}/emre.bin')..writeAsBytesSync(List.filled(KokoroPatch.voiceBytes, 2));
+      final out = File('${dir.path}/voices.bin');
+      await KokoroPatch.apply(
+          onnx: onnx, config: cfg, voices: [a, b], voicesOut: out, tokensOut: File('${dir.path}/tokens.txt'));
+      final bytes = out.readAsBytesSync();
+      expect(bytes.length, KokoroPatch.voiceBytes * 2);
+      expect(bytes.first, 1);
+      expect(bytes.last, 2);
+      expect((await OnnxMetadata.read(onnx))['model_type'], 'kokoro');
+      final bad = File('${dir.path}/bad.bin')..writeAsBytesSync([1, 2, 3]);
+      expect(
+        () => KokoroPatch.apply(
+            onnx: onnx, config: cfg, voices: [bad], voicesOut: out, tokensOut: File('${dir.path}/t.txt')),
+        throwsFormatException,
+      );
+      await dir.delete(recursive: true);
+    });
+  });
 }

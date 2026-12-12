@@ -45,6 +45,15 @@ class TtsVoiceModel {
   final String? onnxUrl;
   final String? configUrl;
 
+  /// Ses motoru: 'vits' (Piper) ya da 'kokoro'.
+  final String engine;
+
+  /// Çok sesli modellerde kullanılacak konuşmacı numarası.
+  final int speakerId;
+
+  /// Kokoro: sırayla birleştirilecek ses (stil) dosyaları.
+  final List<String> voiceUrls;
+
   const TtsVoiceModel({
     required this.id,
     required this.name,
@@ -57,9 +66,13 @@ class TtsVoiceModel {
     this.baseModelId,
     this.onnxUrl,
     this.configUrl,
+    this.engine = 'vits',
+    this.speakerId = 0,
+    this.voiceUrls = const [],
   });
 
-  bool get isRawPiper => onnxUrl != null && configUrl != null;
+  bool get isKokoro => engine == 'kokoro';
+  bool get isRawPiper => !isKokoro && onnxUrl != null && configUrl != null;
 }
 
 class SttModelOption {
@@ -83,6 +96,8 @@ class SttModelOption {
     required this.sizeMb,
   });
 }
+
+const String _kokoroBase = 'https://huggingface.co/empiriolabsai/kokoro-turkish/resolve/main';
 
 class ModelService extends ChangeNotifier {
   // Available TTS voices
@@ -115,6 +130,33 @@ class ModelService extends ChangeNotifier {
       sizeMb: 70,
       onnxUrl: 'https://huggingface.co/ilkeraktuna/piper-tts-tr-ilkiz-medium/resolve/main/ilkiz.onnx',
       configUrl: 'https://huggingface.co/ilkeraktuna/piper-tts-tr-ilkiz-medium/resolve/main/ilkiz.onnx.json',
+    ),
+    TtsVoiceModel(
+      id: 'tr_TR-kokoro-emre',
+      name: 'Kokoro Emre',
+      description: 'Canlı, genç erkek sesi (~115 MB)',
+      archiveUrl: '',
+      extractedDir: 'kokoro-tr',
+      onnxFile: 'model.onnx',
+      sizeMb: 115,
+      engine: 'kokoro',
+      speakerId: 1,
+      onnxUrl: '$_kokoroBase/onnx/model_quantized.onnx',
+      configUrl: '$_kokoroBase/config.json',
+      voiceUrls: ['$_kokoroBase/voices/elif.bin', '$_kokoroBase/voices/emre.bin'],
+    ),
+    TtsVoiceModel(
+      id: 'tr_TR-kokoro-elif',
+      name: 'Kokoro Elif',
+      description: 'Canlı kadın sesi (Kokoro Emre ile aynı model)',
+      archiveUrl: '',
+      extractedDir: 'kokoro-tr',
+      onnxFile: 'model.onnx',
+      sizeMb: 115,
+      isVirtual: true,
+      baseModelId: 'tr_TR-kokoro-emre',
+      engine: 'kokoro',
+      speakerId: 0,
     ),
     TtsVoiceModel(
       id: 'tr_TR-fahrettin-medium',
@@ -214,7 +256,13 @@ class ModelService extends ChangeNotifier {
   static const int turboMinRamMb = 3300;
 
   static const List<String> ttsPreference = [
-    'tr_TR-dfki-medium', 'tr_TR-fettah-medium', 'tr_TR-ilkiz-medium', 'tr_TR-fahrettin-medium', 'tr_TR-robotik'
+    'tr_TR-dfki-medium',
+    'tr_TR-kokoro-emre',
+    'tr_TR-fettah-medium',
+    'tr_TR-kokoro-elif',
+    'tr_TR-ilkiz-medium',
+    'tr_TR-fahrettin-medium',
+    'tr_TR-robotik',
   ];
   static const List<String> sttPreference = ['whisper-turbo', 'whisper-small', 'whisper-base', 'whisper-tiny'];
 
@@ -262,6 +310,7 @@ class ModelService extends ChangeNotifier {
   String get espeakDataDir => '$ttsModelDir${Platform.pathSeparator}espeak-ng-data';
   String get ttsModelFile => '$ttsModelDir${Platform.pathSeparator}${activeTtsModel.onnxFile}';
   String get ttsTokensFile => '$ttsModelDir${Platform.pathSeparator}tokens.txt';
+  String get ttsVoicesFile => '$ttsModelDir${Platform.pathSeparator}voices.bin';
 
   String sttEncoderFile(SttModelOption m) => '$_modelsPath${Platform.pathSeparator}stt-${m.id}${Platform.pathSeparator}${m.encoderFile}';
   String sttDecoderFile(SttModelOption m) => '$_modelsPath${Platform.pathSeparator}stt-${m.id}${Platform.pathSeparator}${m.decoderFile}';
@@ -343,6 +392,7 @@ class ModelService extends ChangeNotifier {
     final onnx = File('$dir${Platform.pathSeparator}${model.onnxFile}');
     final tokens = File('$dir${Platform.pathSeparator}tokens.txt');
     final espeak = Directory('$dir${Platform.pathSeparator}espeak-ng-data');
+    if (model.isKokoro && !File('$dir${Platform.pathSeparator}voices.bin').existsSync()) return false;
     return onnx.existsSync() && tokens.existsSync() && espeak.existsSync();
   }
 
@@ -467,12 +517,51 @@ class ModelService extends ChangeNotifier {
     );
     notifyListeners();
     await PiperPatch.apply(onnx: onnx, config: config, tokensOut: File('$dir${sep}tokens.txt'));
+    await _ensureEspeak(model, dir);
+  }
 
+  /// Türkçe Kokoro modelini (Hugging Face) indirir ve sherpa-onnx'e uygun hale getirir.
+  Future<void> _downloadKokoro(TtsVoiceModel model) async {
+    final sep = Platform.pathSeparator;
+    final dir = '$_modelsPath$sep${model.extractedDir}';
+    await Directory(dir).create(recursive: true);
+    final onnx = File('$dir$sep${model.onnxFile}');
+    final config = File('$dir${sep}config.json');
+    await _downloadFile(url: model.onnxUrl!, savePath: onnx.path, modelName: 'TTS', fileName: model.onnxFile);
+    await _downloadFile(url: model.configUrl!, savePath: config.path, modelName: 'TTS', fileName: 'config.json');
+    final voices = <File>[];
+    for (final url in model.voiceUrls) {
+      final name = url.split('/').last;
+      final f = File('$dir$sep$name');
+      await _downloadFile(url: url, savePath: f.path, modelName: 'TTS', fileName: name);
+      voices.add(f);
+    }
+    _currentProgress = ModelDownloadProgress(
+      modelName: 'TTS', fileName: 'Ses hazırlanıyor...',
+      bytesReceived: 0, totalBytes: 0, isExtracting: true,
+    );
+    notifyListeners();
+    await KokoroPatch.apply(
+      onnx: onnx,
+      config: config,
+      voices: voices,
+      voicesOut: File('$dir${sep}voices.bin'),
+      tokensOut: File('$dir${sep}tokens.txt'),
+    );
+    for (final f in voices) {
+      try { await f.delete(); } catch (_) {}
+    }
+    await _ensureEspeak(model, dir);
+  }
+
+  /// Sesin klasöründe telaffuz verisi yoksa başka bir sesten kopyalar ya da indirir.
+  Future<void> _ensureEspeak(TtsVoiceModel model, String dir) async {
+    final sep = Platform.pathSeparator;
     final espeak = Directory('$dir${sep}espeak-ng-data');
     if (espeak.existsSync() && espeak.listSync().isNotEmpty) return;
     // Başka bir Piper sesi kuruluysa onun verisini kopyala, yoksa indir.
     for (final other in availableTtsModels) {
-      if (other.id == model.id || other.isVirtual) continue;
+      if (other.extractedDir == model.extractedDir || other.isVirtual) continue;
       final src = Directory('$_modelsPath$sep${other.extractedDir}${sep}espeak-ng-data');
       if (src.existsSync() && src.listSync().isNotEmpty) {
         await _copyDir(src, espeak);
@@ -505,6 +594,15 @@ class ModelService extends ChangeNotifier {
   }
 
   Future<void> _downloadAndExtractTts(TtsVoiceModel model) async {
+    if (model.isVirtual && model.baseModelId != null) {
+      final base = availableTtsModels.where((m) => m.id == model.baseModelId).firstOrNull;
+      if (base != null) model = base;
+    }
+    if (model.isKokoro) {
+      if (isTtsModelDownloaded(model)) return;
+      await _downloadKokoro(model);
+      return;
+    }
     if (model.isRawPiper) {
       if (isTtsModelDownloaded(model)) return;
       await _downloadRawPiper(model);

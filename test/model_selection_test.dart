@@ -37,4 +37,24 @@ void main() {
     expect(ModelService.sttPreference.first, 'whisper-turbo');
     expect(ModelService.ttsPreference.first, 'tr_TR-dfki-medium');
   });
+
+  test('Kokoro Emre ve Elif listede; Elif, Emre ile aynı modeli kullanır', () {
+    final byId = {for (final m in ModelService.availableTtsModels) m.id: m};
+    final emre = byId['tr_TR-kokoro-emre']!;
+    final elif = byId['tr_TR-kokoro-elif']!;
+    expect(emre.isKokoro, isTrue);
+    expect(emre.isRawPiper, isFalse);
+    expect(emre.isVirtual, isFalse);
+    expect(emre.speakerId, 1);
+    expect(emre.voiceUrls.length, 2);
+    expect(elif.isVirtual, isTrue);
+    expect(elif.baseModelId, emre.id);
+    expect(elif.speakerId, 0);
+    expect(elif.extractedDir, emre.extractedDir);
+    expect(byId['tr_TR-ilkiz-medium']!.isRawPiper, isTrue);
+    expect(byId['tr_TR-dfki-medium']!.engine, 'vits');
+    for (final id in ModelService.ttsPreference) {
+      expect(byId.containsKey(id), isTrue, reason: id);
+    }
+  });
 }

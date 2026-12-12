@@ -99,6 +99,7 @@ Aynı Wi‑Fi'daki bir telefon veya bilgisayardan tarayıcıyla açılır (adres
 
 ### 🔊 2. Doğal Türkçe Ses Sentezi (TTS)
 - **Piper VITS Modelleri:** Yüksek kaliteli Türkçe ses modelleri (`DFKI Medium`, `Fettah Medium`, `İlkız Medium`, `Fahrettin Medium`).
+- **Kokoro (Türkçe):** `Kokoro Emre` (erkek) ve `Kokoro Elif` (kadın) sesleri; aynı modeli paylaşırlar. Model: [empiriolabsai/kokoro-turkish](https://huggingface.co/empiriolabsai/kokoro-turkish) (Apache-2.0).
 - **Robotik Ses Efekti:** Dijital ring modulation ve bit-crush algoritmaları ile özel robotik ses modu.
 - **Hız ve Ton Kontrolü:** Konuşma hızını 0.5x - 2.0x arasında ayarlayabilme.
 

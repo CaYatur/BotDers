@@ -11,6 +11,15 @@ class SherpaPaths {
   final String ttsTokens;
   final String espeakDir;
   final double lengthScale;
+
+  /// Konuşma motoru: 'vits' (Piper) ya da 'kokoro'.
+  final String ttsEngine;
+
+  /// Kokoro'nun ses (stil) dosyası.
+  final String ttsVoices;
+
+  /// Çok sesli modelde konuşmacı numarası.
+  final int ttsSid;
   final bool withStt;
   final String sttEncoder;
   final String sttDecoder;
@@ -25,6 +34,9 @@ class SherpaPaths {
     required this.ttsTokens,
     required this.espeakDir,
     required this.lengthScale,
+    this.ttsEngine = 'vits',
+    this.ttsVoices = '',
+    this.ttsSid = 0,
     required this.withStt,
     required this.sttEncoder,
     required this.sttDecoder,
@@ -38,6 +50,9 @@ class SherpaPaths {
         'ttsTokens': ttsTokens,
         'espeakDir': espeakDir,
         'lengthScale': lengthScale,
+        'ttsEngine': ttsEngine,
+        'ttsVoices': ttsVoices,
+        'ttsSid': ttsSid,
         'withStt': withStt,
         'sttEncoder': sttEncoder,
         'sttDecoder': sttDecoder,
@@ -51,6 +66,9 @@ class SherpaPaths {
         ttsTokens: m['ttsTokens'] as String,
         espeakDir: m['espeakDir'] as String,
         lengthScale: (m['lengthScale'] as num).toDouble(),
+        ttsEngine: (m['ttsEngine'] as String?) ?? 'vits',
+        ttsVoices: (m['ttsVoices'] as String?) ?? '',
+        ttsSid: (m['ttsSid'] as int?) ?? 0,
         withStt: m['withStt'] as bool,
         sttEncoder: m['sttEncoder'] as String,
         sttDecoder: m['sttDecoder'] as String,
@@ -59,17 +77,30 @@ class SherpaPaths {
       );
 
   sherpa.OfflineTts createTts() => sherpa.OfflineTts(sherpa.OfflineTtsConfig(
-        model: sherpa.OfflineTtsModelConfig(
-          vits: sherpa.OfflineTtsVitsModelConfig(
-            model: ttsModel,
-            tokens: ttsTokens,
-            dataDir: espeakDir,
-            lengthScale: lengthScale,
-          ),
-          numThreads: 2,
-          debug: false,
-          provider: 'cpu',
-        ),
+        model: ttsEngine == 'kokoro'
+            ? sherpa.OfflineTtsModelConfig(
+                kokoro: sherpa.OfflineTtsKokoroModelConfig(
+                  model: ttsModel,
+                  voices: ttsVoices,
+                  tokens: ttsTokens,
+                  dataDir: espeakDir,
+                  lengthScale: lengthScale,
+                ),
+                numThreads: 2,
+                debug: false,
+                provider: 'cpu',
+              )
+            : sherpa.OfflineTtsModelConfig(
+                vits: sherpa.OfflineTtsVitsModelConfig(
+                  model: ttsModel,
+                  tokens: ttsTokens,
+                  dataDir: espeakDir,
+                  lengthScale: lengthScale,
+                ),
+                numThreads: 2,
+                debug: false,
+                provider: 'cpu',
+              ),
         maxNumSenetences: 2,
       ));
 
@@ -240,6 +271,7 @@ class SherpaWorker {
     mainPort.send(port.sendPort);
     sherpa.OfflineTts? tts;
     sherpa.OfflineRecognizer? rec;
+    var sid = 0;
 
     port.listen((msg) {
       if (msg is! Map) return;
@@ -247,6 +279,7 @@ class SherpaWorker {
       if (cmd == 'init') {
         final paths = SherpaPaths.fromMap(msg['paths'] as Map);
         final role = msg['role'] as String? ?? 'both';
+        sid = paths.ttsSid;
         try {
           sherpa.initBindings();
         } catch (_) {}
@@ -267,7 +300,7 @@ class SherpaWorker {
         mainPort.send({'cmd': 'ready', 'tts': tts != null, 'stt': rec != null});
       } else if (cmd == 'tts') {
         try {
-          final audio = tts!.generate(text: msg['text'] as String, speed: (msg['speed'] as num).toDouble());
+          final audio = tts!.generate(text: msg['text'] as String, sid: sid, speed: (msg['speed'] as num).toDouble());
           mainPort.send({
             'id': msg['id'],
             'ok': true,
