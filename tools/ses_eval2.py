@@ -3,7 +3,7 @@ import glob, importlib, importlib.util, inspect, json, os, re, shutil, subproces
 import numpy as np, soundfile as sf
 
 OUT = 'out'; os.makedirs(OUT, exist_ok=True)
-LOG = open(f'{OUT}/log.txt', 'w')
+LOG = open(f'{OUT}/r2_log.txt', 'w')
 def log(*a):
     s = ' '.join(str(x) for x in a); print(s, flush=True); LOG.write(s + '\n'); LOG.flush()
 
@@ -44,8 +44,7 @@ run('dfki', dfki)
 KD = snapshot_download('empiriolabsai/kokoro-turkish')
 for p in sorted(glob.glob(f'{KD}/**', recursive=True)):
     if os.path.isfile(p): log('  ', os.path.relpath(p, KD), os.path.getsize(p))
-for f in ['README.md', 'g2p_tr.py', 'config.json']:
-    if os.path.exists(f'{KD}/{f}'): shutil.copy(f'{KD}/{f}', f'{OUT}/kokoro_{f}')
+shutil.copy(f'{KD}/g2p_tr.py', f'{OUT}/r2_kokoro_g2p_tr.py')
 VOICES = sorted(glob.glob(f'{KD}/voices/*.bin'))
 log('sesler', VOICES)
 
@@ -54,16 +53,12 @@ def kokoro_ref():
     sys.path.insert(0, KD)
     g2p = importlib.import_module('g2p_tr')
     log('g2p_tr üyeleri:', [n for n, v in inspect.getmembers(g2p) if callable(v) and not n.startswith('_')])
-    cand = None
-    for n in ['phonemize', 'g2p', 'text_to_phonemes', 'to_phonemes', 'convert']:
-        if hasattr(g2p, n): cand = getattr(g2p, n); break
-    if cand is None and hasattr(g2p, 'G2P'):
-        cand = g2p.G2P()
+    cand = g2p.TurkishG2P()
     vocab = json.load(open(f'{KD}/config.json'))['vocab']
     sess = ort.InferenceSession(f'{KD}/onnx/model.onnx')
     ins = sess.get_inputs()
     log('girdiler:', [(x.name, x.shape, x.type) for x in ins])
-    with open(f'{OUT}/kokoro_fonem.txt', 'w') as ph_log:
+    with open(f'{OUT}/r2_kokoro_fonem.txt', 'w') as ph_log:
         for s in SENTS:
             ph = cand(s)
             if isinstance(ph, (tuple, list)): ph = ph[0]
@@ -82,7 +77,8 @@ def kokoro_ref():
             save(f'kokoro_{v}', i, sess.run(None, inp)[0], 24000)
 run('kokoro referans', kokoro_ref)
 
-def kokoro_to_sherpa(src_onnx, tag):
+EXTRA = {'g': 'ɡ', 'ɫ': 'l', 'ʎ': 'l', 'ɦ': 'h'}
+def kokoro_to_sherpa(src_onnx, tag, extra=False):
     d = f'models/kokoro-tr-{tag}'; os.makedirs(d, exist_ok=True)
     names = [os.path.basename(v)[:-4] for v in VOICES]
     m = onnx.load(src_onnx)
@@ -98,78 +94,54 @@ def kokoro_to_sherpa(src_onnx, tag):
     vocab = json.load(open(f'{KD}/config.json'))['vocab']
     with open(f'{d}/tokens.txt', 'w') as f:
         for s, i in vocab.items(): f.write(f'{s} {i}\n')
+        if extra:
+            for a, b in EXTRA.items():
+                if a not in vocab and b in vocab: f.write(f'{a} {vocab[b]}\n')
     shutil.copytree(ESPEAK, f'{d}/espeak-ng-data', dirs_exist_ok=True)
     return d, names
 
-def kokoro_sherpa(tag, fn):
-    d, names = kokoro_to_sherpa(f'{KD}/onnx/{fn}', tag)
+def kokoro_sherpa(tag, fn, extra=False):
+    d, names = kokoro_to_sherpa(f'{KD}/onnx/{fn}', tag, extra)
     t = sherpa_onnx.OfflineTts(sherpa_onnx.OfflineTtsConfig(model=sherpa_onnx.OfflineTtsModelConfig(
         kokoro=sherpa_onnx.OfflineTtsKokoroModelConfig(model=f'{d}/model.onnx', voices=f'{d}/voices.bin',
             tokens=f'{d}/tokens.txt', data_dir=f'{d}/espeak-ng-data'), num_threads=2)))
     for sid, n in enumerate(names):
         for i, s in enumerate(SENTS):
             a = t.generate(s, sid=sid, speed=1.0); save(f'sherpa_kokoro_{tag}_{n}', i, a.samples, a.sample_rate)
-    subprocess.run(['tar', 'cjf', f'{OUT}/kokoro-tr-{tag}.tar.bz2', '-C', 'models', f'kokoro-tr-{tag}'], check=True)
-run('kokoro sherpa int8', lambda: kokoro_sherpa('int8', 'model_quantized.onnx'))
-run('kokoro sherpa fp32', lambda: kokoro_sherpa('fp32', 'model.onnx'))
+    subprocess.run(['tar', 'cjf', f'{OUT}/r2_kokoro-tr-{tag}.tar.bz2', '-C', 'models', f'kokoro-tr-{tag}'], check=True)
+run('kokoro sherpa int8 eşlemeli', lambda: kokoro_sherpa('int8map', 'model_quantized.onnx', True))
 
 # ---------------- Tiny-Voca Türkçe ----------------
 def tinyvoca():
     d = snapshot_download('oddadmix/tiny-voca-turkish')
-    for p in sorted(glob.glob(f'{d}/**', recursive=True)):
-        if os.path.isfile(p): log('  ', os.path.relpath(p, d), os.path.getsize(p))
-    if os.path.exists(f'{d}/README.md'): shutil.copy(f'{d}/README.md', f'{OUT}/tinyvoca_README.md')
-    sys.path.insert(0, d)
-    mod = None
-    for py in glob.glob(f'{d}/**/*.py', recursive=True):
-        if 'def speak_text' in open(py).read():
-            sys.path.insert(0, os.path.dirname(py))
-            spec = importlib.util.spec_from_file_location(os.path.basename(py)[:-3], py)
-            mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
-            log('modül', py)
-    log('load_model', inspect.signature(mod.load_model), 'speak_text', inspect.signature(mod.speak_text))
-    ck = (glob.glob(f'{d}/**/*.pt', recursive=True) + glob.glob(f'{d}/**/*.safetensors', recursive=True))[0]
-    model = mod.load_model(ck)
+    sys.path.insert(0, f'{d}/code')
+    from tiny_voca.infer import load_model, speak_text
+    model = load_model(f'{d}/tiny-voca-turkish.pt')
     for voice in ['tr_male', 'tr_female']:
         for i, s in enumerate(SENTS):
-            r = mod.speak_text(model, s, voice=voice)
-            a = r[0] if isinstance(r, tuple) else r
-            if hasattr(a, 'cpu'): a = a.detach().cpu().numpy()
-            save(f'tinyvoca_{voice}', i, a, 24000)
+            wave, _ = speak_text(model, s, voice)
+            save(f'tinyvoca_{voice}', i, wave.detach().cpu().numpy(), 24000)
 run('tiny-voca', tinyvoca)
 
 # ---------------- Okur ----------------
 def okur():
     d = snapshot_download('ahakan/okur-tts', local_dir='okur-tts')
-    if os.path.exists(f'{d}/README.md'): shutil.copy(f'{d}/README.md', f'{OUT}/okur_README.md')
+    pass
     for i, s in enumerate(SENTS):
         fn = f'tmp_okur_{i}.wav'
-        r = subprocess.run(['okur', 'say', s, '--model', 'okur-tts', '--out', fn], capture_output=True, text=True)
+        r = subprocess.run([os.environ.get('OKUR_BIN', 'okur'), 'say', s, '--model', 'okur-tts', '--out', fn], capture_output=True, text=True)
         if r.returncode: raise RuntimeError(r.stderr[-2000:])
         a, sr = sf.read(fn, dtype='float32'); save('okur', i, a, sr)
 run('okur', okur)
 
 # ---------------- Drifting TTS ----------------
 def drifting():
-    d = snapshot_download('Vyvo/drifting-tts-tr', allow_patterns=['*.pt', '*.md', '*.json'])
-    if os.path.exists(f'{d}/README.md'): shutil.copy(f'{d}/README.md', f'{OUT}/drifting_README.md')
-    import drifting_tts
-    Syn = getattr(drifting_tts, 'Synthesizer', None)
-    log('Synthesizer', inspect.signature(Syn))
-    pts = {os.path.basename(p): p for p in glob.glob(f'{d}/**/*.pt', recursive=True)}
-    kw = {}
-    for k in inspect.signature(Syn).parameters:
-        if 'vocoder' in k or 'bigvgan' in k: kw[k] = pts.get('bigvgan_v2_ft.pt')
-        elif 'ckpt' in k or 'checkpoint' in k or k in ('model_path', 'acoustic'): kw[k] = pts.get('drifting_tts_v3.1.pt')
-        elif k == 'device': kw[k] = 'cpu'
-    syn = Syn(**kw)
-    log('çağrı', inspect.signature(syn.__call__))
+    from drifting_tts.synthesize import Synthesizer
+    tts = Synthesizer.from_pretrained("v3.2", "cpu")
     for spk in ['male', 'studio']:
         for i, s in enumerate(SENTS):
-            a = syn(s, speaker=spk)
-            if isinstance(a, tuple): a = a[0]
-            if hasattr(a, 'cpu'): a = a.detach().cpu().numpy()
-            save(f'drifting_{spk}', i, a, 24000)
+            wav, _ = tts(s, speaker=spk, cfg_scale=2.0, temperature=0.3, seed=0)
+            save(f'drifting_{spk}', i, wav.detach().cpu().numpy() if hasattr(wav, 'cpu') else wav, 24000)
 run('drifting', drifting)
 
 # ---------------- Anlaşılırlık ----------------
@@ -199,7 +171,7 @@ def whisper():
             rep.append(f'{k}\t{i+1}\t{a}/{b}\t{hyp.strip()}')
         rep.append(f'== {k}: WER {100*e/n:.1f}%  toplam süre {durs:.1f} sn')
         log(rep[-1])
-    open(f'{OUT}/sonuclar.txt', 'w').write('\n'.join(rep))
+    open(f'{OUT}/r2_sonuclar.txt', 'w').write('\n'.join(rep))
 run('whisper', whisper)
 
 for k, files in results.items():
@@ -209,6 +181,6 @@ for k, files in results.items():
         if sr0 is None: sr0 = sr
         if sr != sr0: continue
         parts += [a, np.zeros(int(0.6 * sr0), dtype=np.float32)]
-    sf.write(f'{OUT}/ORNEK_{k}.wav', np.concatenate(parts), sr0)
+    sf.write(f'{OUT}/r2_ORNEK_{k}.wav', np.concatenate(parts), sr0)
     for fn in files: os.remove(fn)
 LOG.close()

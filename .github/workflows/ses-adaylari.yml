@@ -10,6 +10,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
+        with: { python-version: '3.13' }
+      - name: Okur (Python 3.13)
+        run: |
+          python -m venv /tmp/okurenv
+          /tmp/okurenv/bin/pip install -q "okur @ git+https://github.com/ahmethakanbesel/okur-tts" || echo "okur yok"
+      - uses: actions/setup-python@v5
         with: { python-version: '3.11' }
       - name: Kurulum
         run: |
@@ -17,18 +23,19 @@ jobs:
           pip install -q sherpa-onnx==1.12.28 onnx onnxruntime soundfile numpy faster-whisper huggingface_hub
           pip install -q --extra-index-url https://download.pytorch.org/whl/cpu torch torchaudio
           pip install -q kokoro espeakng-loader==0.2.4 || echo "kokoro paketi yok"
-          pip install -q "okur @ git+https://github.com/ahmethakanbesel/okur-tts" || echo "okur yok"
           pip install -q "drifting-tts[bigvgan] @ git+https://github.com/kadirnar/drifting-tts" || echo "drifting yok"
       - name: Modelleri indir
         run: |
           mkdir -p k2
           curl -sL https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-tr_TR-dfki-medium.tar.bz2 | tar xj -C k2
       - name: Değerlendir
+        env:
+          OKUR_BIN: /tmp/okurenv/bin/okur
         run: python tools/ses_eval2.py
-      - name: Örnekleri yeni bir taslak sürüme ekle
+      - name: Örnekleri taslak sürüme ekle
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           ls -la out
-          gh release create ses-adaylari-2 out/* --repo "$GITHUB_REPOSITORY" --draft --title "Ses adayları 2 (geçici, yayınlanmayacak)" --notes "Karşılaştırma örnekleri."
+          gh release upload ses-adaylari-2 $(find out -type f -size +0) --repo "$GITHUB_REPOSITORY"
