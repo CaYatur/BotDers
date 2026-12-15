@@ -93,7 +93,7 @@
     "wakeWord": false,
     "fallbackReply": true,
     "wakeHint": true,
-    "earlyListen": true,
+    "listenWhileSpeaking": false,
     "askRepeat": true,
     "smartListening": true,
     "didYouMean": true,
@@ -1050,7 +1050,7 @@
       "enabled": true
     },
     {
-      "id": "sc_hp42j33nng",
+      "id": "sc_hp438a3bhh",
       "category": "Bilgi",
       "questions": [
         "karneye kaç gün kaldı",
