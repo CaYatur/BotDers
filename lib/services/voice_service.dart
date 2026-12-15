@@ -103,7 +103,7 @@ class VoiceService extends ChangeNotifier {
 
   /// Robot cümlesini bitirmek üzereyken mikrofonu açar (yalnızca akıllı dinlemede).
   /// Konuşma bitince dinlemeye beklemeden geçilir; robotun son anlarında başlayan söz kaçmaz.
-  bool earlyListen = true;
+  bool earlyListen = false;
 
   /// Mikrofon robot konuşurken önceden açıldı mı (ses tutuluyor ama henüz dinlenmiyor).
   bool _earlyArmed = false;

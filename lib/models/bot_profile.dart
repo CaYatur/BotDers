@@ -34,8 +34,9 @@ const List<FeatureInfo> allFeatures = [
       'Hiçbir şey eşleşmezse "anlayamadım" gibi bir cevap verir. Gürültülü yerde kapatılabilir.', true),
   FeatureInfo('wakeHint', 'Adı duyulmayınca ekranda uyar',
       'İsimle uyandırma açıkken biri konuşur ama adı duyulmazsa ekranda "Benimle konuşmak için önce adımı söyle" yazar. Ekranın üstünde robotun adını mı beklediği yoksa dinlediği mi görünür.', true),
-  FeatureInfo('earlyListen', 'Konuşmasının sonunu dinle',
-      'Robot cümlesini bitirmek üzereyken mikrofonu açar; çocuk erken başlasa da cümlenin başı kaçmaz.', true),
+  FeatureInfo('listenWhileSpeaking', 'Konuşurken de dinle',
+      'Robot konuşurken de mikrofonu açık tutar; çocuk robotun sözünü bitirmesini beklemeden cevap verebilir. '
+      'Hoparlör mikrofona yakınsa robot kendi sesini duyabilir, bu yüzden kapalı gelir. Robotun kendi sözleri yine de ayıklanır.', false),
   FeatureInfo('askRepeat', 'Duyup anlayamayınca tekrar iste',
       'Biri konuştu ama ne dediği çıkarılamadıysa "Bir daha söyler misin?" der. Böylece çocuk cevapsız kalmaz.', true),
   FeatureInfo('smartListening', 'Akıllı dinleme',

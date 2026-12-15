@@ -73,6 +73,15 @@ class ChatService extends ChangeNotifier {
   String _lastSpoken = '';
   String get lastSpoken => _lastSpoken;
 
+  /// Robotun son söyledikleri ve bitiş zamanı: mikrofon robotun kendi sesini yakalarsa
+  /// (tablet hoparlörü mikrofona çok yakın) bu sözler çocuğun cümlesi sanılmasın diye.
+  final List<String> _recentSpoken = [];
+  DateTime _lastSpeechEnd = DateTime.fromMillisecondsSinceEpoch(0);
+  static const echoWindow = Duration(seconds: 15);
+
+  /// Son "bilmiyorum" cevabının zamanı: gürültü art arda "bilmiyorum" dedirtmesin.
+  DateTime _lastUnknownReplyAt = DateTime.fromMillisecondsSinceEpoch(0);
+
   /// En son yapılan tekrarlanabilir şey (şaka, bilgi, bilmece, oyun): "bir tane daha" denince yeniden yapılır.
   Future<void> Function()? _lastRepeatable;
   String _lastRepeatableName = '';
@@ -102,7 +111,8 @@ class ChatService extends ChangeNotifier {
   /// Bilmediği bir şey sorulunca önerdiği etkinlik ("Bir bilmece sorayım mı?") ve zamanı.
   String? _offerKind;
   DateTime _offerAt = DateTime.fromMillisecondsSinceEpoch(0);
-  static const _offerWindow = Duration(seconds: 25);
+  static const _offerWindow = Duration(seconds: 30);
+  bool _offerReasked = false;
   String? get pendingOffer =>
       _offerKind != null && DateTime.now().difference(_offerAt) < _offerWindow ? _offerKind : null;
 
@@ -158,10 +168,64 @@ class ChatService extends ChangeNotifier {
     final filled = fill ? _profiles.fill(text) : text;
     _lastBotMessage = filled;
     _lastSpoken = filled;
+    _recentSpoken.add(filled);
+    if (_recentSpoken.length > 4) _recentSpoken.removeAt(0);
     _robot.setEmotion(emotion, hold: Duration(milliseconds: 2500 + filled.length * 70));
     notifyListeners();
-    await _voice.speak(filled);
+    _lastSpeechEnd = DateTime.now().add(const Duration(minutes: 1)); // konuşurken "şimdi" say
+    try {
+      await _voice.speak(filled);
+    } finally {
+      _lastSpeechEnd = DateTime.now();
+    }
   }
+
+  /// Duyulan cümlede robotun az önce söylediği sözler varsa onları çıkarır.
+  /// Tamamı robotun sesiyse boş döner. Çocuğun kısa cevabı ("bilmece", "evet") robotun
+  /// sözlerinde geçse de atılmaz: yalnızca robotun cümlesinden art arda en az üç kelimelik
+  /// (ya da cümlenin tamamı olan iki kelimelik) bir parça silinir.
+  static String stripEcho(String heard, List<String> spoken) {
+    final h = TextMatcher.tokens(TextMatcher.canonical(TextMatcher.normalize(heard)));
+    if (h.isEmpty || spoken.isEmpty) return heard;
+    final sp = [for (final x in spoken) TextMatcher.tokens(TextMatcher.canonical(TextMatcher.normalize(x)))];
+    bool same(String a, String b) => a == b || (a.length >= 3 && b.length >= 3 && TextMatcher.ratio(a, b) >= 0.75);
+    // h[i..] ile robot cümlesinin bir yerinden başlayan en uzun ortak art arda parça
+    int runAt(int i) {
+      var best = 0;
+      for (final t in sp) {
+        for (var j = 0; j < t.length; j++) {
+          var k = 0;
+          while (i + k < h.length && j + k < t.length && same(h[i + k], t[j + k])) {
+            k++;
+          }
+          if (k > best) best = k;
+        }
+      }
+      return best;
+    }
+    final keep = List<bool>.filled(h.length, true);
+    var removed = 0;
+    var i = 0;
+    while (i < h.length) {
+      final k = runAt(i);
+      final whole = k == h.length && k >= 2;
+      if (k >= 3 || whole) {
+        for (var x = i; x < i + k; x++) {
+          keep[x] = false;
+        }
+        removed += k;
+        i += k;
+      } else {
+        i++;
+      }
+    }
+    if (removed == 0) return heard;
+    final rest = [for (var x = 0; x < h.length; x++) if (keep[x]) h[x]];
+    // Robotun sesinden artakalan tek bir kısa ek ("mu", "ya") konuşma değildir.
+    if (rest.length == 1 && rest.first.length <= 2) return '';
+    return rest.join(' ');
+  }
+
 
   Future<void> greet() async {
     if (_robot.isSleeping) return;
@@ -463,6 +527,22 @@ class ChatService extends ChangeNotifier {
     lastHeard = cleanedText;
     debugPrint('Duyulan: $cleanedText');
 
+    // Mikrofon robotun kendi sesini yakaladıysa o sözleri at; geriye bir şey kalmazsa sus.
+    if (!fromText && DateTime.now().difference(_lastSpeechEnd) < echoWindow) {
+      final rest = stripEcho(cleanedText, _recentSpoken);
+      if (rest != cleanedText) {
+        if (TextMatcher.normalize(rest).length < 2) {
+          lastMatchInfo = 'Robotun kendi sesi duyuldu, cevap verilmedi';
+          HeardLog.instance.add(cleanedText, lastMatchInfo);
+          _loggedThisTurn = true;
+          _voice.resumeAutoListen();
+          return;
+        }
+        debugPrint('Robotun sesi ayıklandı: "$cleanedText" → "$rest"');
+        cleanedText = rest;
+      }
+    }
+
     if (_robot.isSleeping) {
       _voice.resumeAutoListen();
       return;
@@ -681,9 +761,14 @@ class ChatService extends ChangeNotifier {
     final intro = _profiles.pick(_p.conversation.unknownIntros, key: 'unknownIntros');
     _offerKind = kind;
     _offerAt = DateTime.now();
+    _offerReasked = false;
     lastMatchInfo = 'Eşleşme yok, $kind önerildi';
+    _lastUnknownReplyAt = DateTime.now();
     _robot.openSession(math.max(_p.conversation.sessionSeconds, 20));
     await say(intro.isEmpty ? line : '$intro $line', emotion: Emotion.thinking);
+    // Süre konuşma bittikten sonra başlasın; cevap için oturum da açık kalsın.
+    _offerAt = DateTime.now();
+    _robot.openSession(math.max(_p.conversation.sessionSeconds, 20));
     return true;
   }
 
@@ -777,8 +862,11 @@ class ChatService extends ChangeNotifier {
       }
       _offerKind = k;
       _offerAt = DateTime.now();
+      _offerReasked = false;
       _robot.openSession(math.max(_p.conversation.sessionSeconds, 20));
       await say(text, emotion: Emotion.happy);
+      _offerAt = DateTime.now();
+      _robot.openSession(math.max(_p.conversation.sessionSeconds, 20));
       return true;
     }
     final names = [for (final k in kinds) kindNames[k]!];
@@ -816,21 +904,41 @@ class ChatService extends ChangeNotifier {
   }
 
   /// Önerinin cevabı: "evet" → başlat, "hayır" → kibarca kapat. İşlediyse true.
+  /// Bir öneriye "evet" demenin yolları ("hadi sor", "sor bakalım", "anlat"...).
+  static const offerYesPhrases = [
+    'isterim', 'olur', 'hadi', 'hadi bakalım', 'sor', 'anlat', 'söyle', 'oynayalım', 'başla',
+    'hadi sor', 'sor bakalım', 'evet sor', 'tamam sor', 'sor hadi', 'hadi anlat', 'anlat bakalım',
+    'evet anlat', 'hadi söyle', 'söyle bakalım', 'hadi oynayalım', 'hadi başla', 'başlayalım', 'sorabilirsin',
+    'anlatabilirsin', 'evet isterim', 'çok isterim', 'tabii ki', 'olur sor', 'olur anlat', 'hadi bakalım sor',
+  ];
+
+  /// Öneriye verilen cevap "evet" mi (en yakın eşleşmeyle; "hadi sol", "adı sor" da sayılır)?
+  static bool isOfferYes(String input, String kind) {
+    if (isNo(input)) return false;
+    if (isYes(input) || kindsIn(input).contains(kind)) return true;
+    final n = TextMatcher.tokens(TextMatcher.dropFillers(TextMatcher.normalize(input)));
+    if (n.isEmpty || n.length > 5) return false;
+    if (n.any((t) => const {'istemiyorum', 'istemem', 'hayir', 'yok', 'sonra'}.contains(t))) return false;
+    return bestMatch<String>(input, offerYesPhrases, (w) => [w], threshold: 0.74) != null;
+  }
+
   Future<bool> _handleOfferAnswer(String original) async {
     final kind = pendingOffer;
-    _offerKind = null;
     if (kind == null) return false;
     // Başka bir şey istendiyse ("şarkı söyle") öneriyi bırak, o istek işlensin.
     final other = kindsIn(original)..remove(kind);
-    if (other.isNotEmpty) return false;
-    if (isYes(original) ||
-        kindsIn(original).contains(kind) ||
-        _matchesAny(original, const ['isterim', 'olur', 'hadi', 'hadi bakalım', 'sor', 'anlat', 'söyle', 'oynayalım', 'başla'])) {
+    if (other.isNotEmpty) {
+      _offerKind = null;
+      return false;
+    }
+    if (isOfferYes(original, kind)) {
+      _offerKind = null;
       lastMatchInfo = 'Öneri kabul edildi: $kind';
       await runOffer(kind);
       return true;
     }
     if (isNo(original) || _matchesAny(original, const ['istemiyorum', 'sonra', 'şimdi değil'])) {
+      _offerKind = null;
       lastMatchInfo = 'Öneri istenmedi';
       await say(_profiles.pick(const [
         'Tamam! Başka bir şey sormak istersen buradayım.',
@@ -1068,6 +1176,7 @@ class ChatService extends ChangeNotifier {
 
     if (await _tryAllIntents(normalized, original)) {
       _pendingFragment = null;
+      _offerKind = null;
       return;
     }
 
@@ -1092,10 +1201,32 @@ class ChatService extends ChangeNotifier {
 
     lastMatchInfo = 'Eşleşme yok';
     stats?.logUnknown(original);
+    final shortInput = TextMatcher.tokens(TextMatcher.dropFillers(TextMatcher.normalize(original))).length <= 3;
+    // Az önce bir şey önerildi ve cevap anlaşılmadı: yeni bir konuya atlamak yerine öneriyi kısaca sor.
+    final offer = pendingOffer;
+    if (offer != null && shortInput) {
+      if (!_offerReasked) {
+        _offerReasked = true;
+        lastMatchInfo = 'Öneriye verilen cevap anlaşılmadı, öneri kısaca soruldu';
+        await say('${TextMatcher.trUpperFirst(kindNames[offer] ?? offer)} ister misin? Evet ya da hayır diyebilirsin.',
+            emotion: Emotion.listening);
+        _offerAt = DateTime.now();
+        _robot.openSession(math.max(_p.conversation.sessionSeconds, 20));
+      } else {
+        lastMatchInfo = 'Öneriye verilen cevap yine anlaşılmadı, sessiz kalındı';
+      }
+      return;
+    }
+    // Gürültü ya da yarım sözler art arda "bilmiyorum" dedirtmesin.
+    if (shortInput && DateTime.now().difference(_lastUnknownReplyAt) < const Duration(seconds: 20)) {
+      lastMatchInfo = 'Kısa ve anlaşılmayan söz (az önce de anlaşılmamıştı), sessiz kalındı';
+      return;
+    }
     if (_p.feature('fallbackReply')) {
       // Bilmediği bir şeyde "anlayamadım, tekrar söyle" demek yerine rastgele bir etkinlik önerir.
       // ("Tekrar söyler misin?" yalnızca ses gerçekten anlaşılmadığında söylenir.)
       if (await _offerTopic()) return;
+      _lastUnknownReplyAt = DateTime.now();
       await say(_profiles.pick(_p.conversation.fallbacks, key: 'fallbacks',
               fallback: 'Bunu bilmiyorum ama bana "neler yapabilirsin" diye sorabilirsin!'),
           emotion: Emotion.thinking);

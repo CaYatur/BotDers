@@ -111,7 +111,8 @@ void main() {
     ];
     p.games.wrongReplies = ['Olmadı.', 'Bu sefer olmadı.', 'Hımm, o değil.'];
     p.features['wakeHint'] = true;
-    p.features['earlyListen'] = true;
+    p.features['listenWhileSpeaking'] = false;
+    p.features.remove('earlyListen');
 
     const enc = JsonEncoder.withIndent('  ');
     file.writeAsStringSync('${enc.convert(p.toJson())}\n');
