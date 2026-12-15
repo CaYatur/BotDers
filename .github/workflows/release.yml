@@ -7,6 +7,7 @@
 #     ANDROID_KEYSTORE_BASE64  (anahtar dosyasının base64 hali)
 #     ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
 #   Yoksa her derlemede yeni bir hata ayıklama anahtarı kullanılır.
+#   Anahtarın nasıl oluşturulacağı: docs/android-imza.md
 name: Sürüm paketlerini derle
 
 on:
@@ -48,22 +49,41 @@ jobs:
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | base64 -d > android/upload.jks
-            {
-              echo "storeFile=upload.jks"
-              echo "storePassword=$KEYSTORE_PASSWORD"
-              echo "keyAlias=$KEY_ALIAS"
-              echo "keyPassword=$KEY_PASSWORD"
-            } > android/key.properties
-            echo "APK kayıtlı anahtarla imzalanacak."
-          else
-            echo "İmza anahtarı yok: hata ayıklama anahtarı kullanılacak."
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::warning::İmza anahtarı yok: APK her derlemede değişen hata ayıklama anahtarıyla imzalanacak, tabletlerde güncelleme için eski uygulamayı kaldırmak gerekecek."
+            exit 0
           fi
+          for v in KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!v}" ]; then
+              echo "::error::ANDROID_KEYSTORE_BASE64 var ama ANDROID_$v gizli değeri eksik."
+              exit 1
+            fi
+          done
+          # Windows'ta certutil ile çevrilen dosyadaki BEGIN/END satırları ve satır sonları atılır.
+          printf '%s' "$KEYSTORE_BASE64" | grep -v -- '-----' | tr -d ' \r\n' | base64 -d > android/upload.jks
+          if ! keytool -list -keystore android/upload.jks -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" > /dev/null 2>&1; then
+            echo "::error::Anahtar dosyası açılamadı: ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD ya da ANDROID_KEY_ALIAS yanlış."
+            exit 1
+          fi
+          {
+            echo "storeFile=upload.jks"
+            echo "storePassword=$KEYSTORE_PASSWORD"
+            echo "keyAlias=$KEY_ALIAS"
+            echo "keyPassword=$KEY_PASSWORD"
+          } > android/key.properties
+          echo "APK kayıtlı anahtarla imzalanacak. Sertifika parmak izi:"
+          keytool -list -v -keystore android/upload.jks -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" 2>/dev/null | grep -E 'SHA256:' || true
       - name: APK derle
         run: flutter build apk --release
       - name: Dosyayı adlandır
-        run: cp build/app/outputs/flutter-apk/app-release.apk "BotDers-Android-v${VERSION}.apk"
+        run: |
+          cp build/app/outputs/flutter-apk/app-release.apk "BotDers-Android-v${VERSION}.apk"
+          # Hangi anahtarla imzalandığı günlükte görünsün (sürümler arasında aynı kalmalı).
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -n1)
+          if [ -n "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --print-certs "BotDers-Android-v${VERSION}.apk" | grep -E 'SHA-256' || true
+          fi
+          rm -f android/upload.jks android/key.properties
       - uses: actions/upload-artifact@v4
         with:
           name: android
