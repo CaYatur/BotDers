@@ -278,10 +278,96 @@ class TextMatcher {
     'mi': 'mi', 'mu': 'mi', 'misin': 'misin', 'musun': 'misin',
   };
 
-  /// Normalize edilmiş metne eş anlamlı dönüşümünü uygular.
+  /// Ses tanımanın sık söylenen sözleri yanlış yazdığı hâller → doğru söz.
+  /// Gerçek seslerle (dört ses, iki hız, iki ses perdesi) Whisper'ın yazdıkları ölçülerek çıkarıldı.
+  /// Anahtarlar normalize edilmiş (Türkçe harfler katlanmış) tam kelime veya kelime öbeğidir.
+  /// Gerçek bir anlamı olan ve başka yerde geçebilecek kelimeler bilerek eklenmedi.
+  static const Map<String, String> heardFixes = {
+    // merhaba / selam / günaydın
+    'marhaba': 'merhaba', 'bayik haba': 'merhaba', 'baytara bak': 'merhaba', 'mehaba': 'merhaba',
+    'teylan': 'selam', 'ceylam': 'selam', 'tezam': 'selam', 'seydan': 'selam',
+    'selamin': 'selam', 'eylam': 'selam',
+    'united': 'gunaydin', 'uniden': 'gunaydin', 'yunaydan': 'gunaydin', 'yunaydin': 'gunaydin',
+    'gulaydin': 'gunaydin', 'binaydan': 'gunaydin', 'binaydin': 'gunaydin', 'binay dom': 'gunaydin',
+    'gunaydan': 'gunaydin', 'guneydin': 'gunaydin',
+    // nasılsın
+    'basinsin': 'nasilsin', 'basilsin': 'nasilsin', 'basirsin': 'nasilsin', 'masulsun': 'nasilsin',
+    'masalsin': 'nasilsin', 'nasisin': 'nasilsin', 'nasisi': 'nasilsin', 'aslizin': 'nasilsin',
+    
+    'izcanlisizsin': 'izcan nasilsin', 'biz canli asilsin': 'izcan nasilsin',
+    // ben de iyiyim / kötüyüm
+    'bendeyim': 'ben de iyiyim', 'bende iyiyin': 'ben de iyiyim',
+    'ben de iyiyin': 'ben de iyiyim', 'ben de yiyeyim': 'ben de iyiyim', 'bende yiyeyim': 'ben de iyiyim',
+    'iyiyin': 'iyiyim', 'iyim': 'iyiyim',
+    'cok piin': 'cok iyiyim',
+    'kucum': 'kotuyum', 'kotum': 'kotuyum', 'katiym': 'kotuyum', 'tocayim': 'kotuyum',
+    'dertum': 'kotuyum', 'tertume': 'kotuyum', 'docyeyim': 'kotuyum', 'doceyim': 'kotuyum',
+    'kotiyim': 'kotuyum', 'kotuym': 'kotuyum',
+    // teşekkür
+    'desekurler': 'tesekkur', 'desekkurler': 'tesekkur', 'tesekurler': 'tesekkur', 'tesekur': 'tesekkur',
+    'saor': 'sag ol',
+    // vedalaşma
+    'pascakal': 'hosca kal', 'ussakal': 'hosca kal', 'busakal': 'hosca kal', 'hoscakal': 'hosca kal',
+    'hosakal': 'hosca kal',
+    'dugune gule': 'gule gule', 'bile gule': 'gule gule', 'bize golu': 'gule gule', 'gule gul': 'gule gule',
+    'gelisiyoruz': 'gorusuruz', 'deresecegiz': 'gorusuruz', 'gorusuruzz': 'gorusuruz', 'gorusuz': 'gorusuruz',
+    // tanışma
+    'hadi nert': 'adin ne', 'badim ne': 'adin ne', 'odumle': 'adin ne', 'kidimna': 'adin ne',
+    'tanki misin': 'sen kimsin', 'tanken sin': 'sen kimsin', 'tankensin': 'sen kimsin',
+    'fankinsin': 'sen kimsin', 'sen kimisin': 'sen kimsin',
+    // istekler
+    'sakayat': 'saka yap', 'cakayap': 'saka yap', 'caka yap': 'saka yap', 'cakayim': 'saka yap', 
+    'sarka soyle': 'sarki soyle', 'carki soyle': 'sarki soyle', 'sarki soyde': 'sarki soyle',
+    'uyun oynayalim': 'oyun oynayalim', 'uyum oynayalim': 'oyun oynayalim',
+    'duyum oynayalim': 'oyun oynayalim', 'boyun oynayalim': 'oyun oynayalim', 'oyun oynam': 'oyun oynayalim',
+    'cikildim': 'sikildim', 'sitirdim': 'sikildim', 'siperdum': 'sikildim', 'sipildim': 'sikildim',
+    'sepeldim': 'sikildim', 'sikirdim': 'sikildim',
+    'elar yapabilirsin': 'neler yapabilirsin', 'ne ver yapabilirsin': 'neler yapabilirsin',
+    
+  };
+
+  /// Yalnızca cümlenin tamamı buysa düzeltilenler (başka cümlelerde gerçek anlamı olabilir).
+  static const Map<String, String> heardFixesWhole = {
+    'hadi ne': 'adin ne', 'kadin ne': 'adin ne', 'adi net': 'adin ne',
+    'mesela sen': 'nasilsin', 'ne size sen': 'nasilsin', 'dasiz seni': 'nasilsin', 'da s el sen': 'nasilsin',
+    'mesela': 'nasilsin',
+    'saka ya': 'saka yap', 'cakaya': 'saka yap', 'cakal ya': 'saka yap',
+    'bende iyi': 'ben de iyiyim', 'ben deyim': 'ben de iyiyim', 'ben de iyi': 'ben de iyiyim',
+    'beni seviyorum': 'seni seviyorum',
+    'telem': 'selam', 'selan': 'selam', 'iyin': 'iyiyim', 'yiyin': 'iyiyim',
+  };
+
+  static final List<MapEntry<RegExp, String>> _heardFixRules = [
+    for (final e in (heardFixes.entries.toList()
+      ..sort((a, b) => b.key.length.compareTo(a.key.length))))
+      MapEntry(RegExp('(?<![a-z0-9])${RegExp.escape(e.key)}(?![a-z0-9])'), e.value),
+  ];
+
+  /// Normalize edilmiş metinde bilinen yanlış duyulmaları düzeltir (önce uzun öbekler).
+  /// [extra]: profilde düzenlenen "yanlış = doğru" satırları.
+  static String fixHeard(String normalized, {List<String> extra = const []}) {
+    if (normalized.isEmpty) return normalized;
+    final whole = heardFixesWhole[normalized];
+    if (whole != null) return whole;
+    var s = ' $normalized ';
+    for (final line in extra) {
+      final i = line.indexOf('=');
+      if (i <= 0) continue;
+      final wrong = normalize(line.substring(0, i));
+      final right = normalize(line.substring(i + 1));
+      if (wrong.isEmpty || right.isEmpty) continue;
+      s = s.replaceAll(' $wrong ', ' $right ');
+    }
+    for (final r in _heardFixRules) {
+      s = s.replaceAll(r.key, r.value);
+    }
+    return s.replaceAll(RegExp(r'\s+'), ' ').trim();
+  }
+
+  /// Normalize edilmiş metne yanlış duyulma düzeltmesini ve eş anlamlı dönüşümünü uygular.
   static String canonical(String normalized) {
     if (normalized.isEmpty) return normalized;
-    return tokens(normalized).map((t) => synonyms[t] ?? t).join(' ');
+    return tokens(fixHeard(normalized)).map((t) => synonyms[t] ?? t).join(' ');
   }
 
   static int levenshtein(String a, String b) {

@@ -235,6 +235,7 @@
       "İzcap",
       "Can"
     ],
+    "heardFixes": [],
     "wakeHints": [
       "Benimle konuşmak için önce adımı söyle: {ad}"
     ],
@@ -1049,7 +1050,7 @@
       "enabled": true
     },
     {
-      "id": "sc_hp423nfcro",
+      "id": "sc_hp42j33nng",
       "category": "Bilgi",
       "questions": [
         "karneye kaç gün kaldı",

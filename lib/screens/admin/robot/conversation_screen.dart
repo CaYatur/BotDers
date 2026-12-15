@@ -295,6 +295,17 @@ class _ConversationScreenState extends State<ConversationScreen> {
               },
             ),
             LinesField(
+              label: 'Ses tanımanın yanlış yazdığı sözler',
+              hint: 'Her satıra "yanlış = doğru" (ör. "marhaba = merhaba", "bendeyim = ben de iyiyim"). '
+                  'Uygulama sık yanlış duyulmaların çoğunu zaten düzeltir; burası ek düzeltmeler içindir.',
+              minLines: 2,
+              lines: c.heardFixes,
+              onChanged: (l) {
+                c.heardFixes = l;
+                profiles.touch();
+              },
+            ),
+            LinesField(
               label: 'Ad duyulmayınca ekranda yazan uyarı',
               hint: '"Adı duyulmayınca ekranda uyar" özelliği açıksa. {ad} robotun adıdır.',
               minLines: 1,

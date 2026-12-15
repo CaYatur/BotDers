@@ -301,7 +301,9 @@ class ChatService extends ChangeNotifier {
   /// Cümleden robotun adını çıkarır; geriye anlamlı bir şey kalmıyorsa cümleyi olduğu gibi bırakır.
   static String _stripName(BotProfile p, String t) {
     final r = TextMatcher.stripWakeWord(t, wakeNames(p), aliases: p.conversation.wakeAliases);
-    return (r == null || TextMatcher.normalize(r).length < 2) ? t : r;
+    final out = (r == null || TextMatcher.normalize(r).length < 2) ? t : r;
+    final extra = p.conversation.heardFixes;
+    return extra.isEmpty ? out : TextMatcher.fixHeard(TextMatcher.normalize(out), extra: extra);
   }
 
   /// Soru-cevap listesinde tam eşleşmeyen ama yakın bir soru arar ("Bunu mu demek istedin?" için).
@@ -321,10 +323,16 @@ class ChatService extends ChangeNotifier {
   static const yesPhrases = [
     'evet', 'evet evet', 'he', 'hee', 'hı hı', 'aynen', 'doğru', 'evet doğru', 'evet onu', 'onu',
     'evet bunu', 'bunu', 'tabii', 'tabii ki', 'tamam', 'öyle', 'evet öyle', 'he onu', 'evet aynen', 'olur',
+    'isterim', 'evet isterim', 'olsun', 'peki', 'hadi', 'tamamdır',
+    // Ses tanımanın "evet / olur / tamam" için ölçülen yanlış yazımları
+    'helet', 'hület', 'pelet', 'püleyt', 'sevet', 'evvet', 'evt', 'ewet',
+    'uydur', 'ola', 'olur olur', 'kamat', 'tamat', 'tamamm',
   ];
   static const noPhrases = [
     'hayır', 'hayır hayır', 'yok', 'yoo', 'değil', 'hayır değil', 'onu değil', 'bunu değil', 'olmaz',
-    'yanlış', 'hiç değil', 'hayır onu değil', 'başka',
+    'yanlış', 'hiç değil', 'hayır onu değil', 'başka', 'istemem', 'istemiyorum', 'hayır istemiyorum',
+    // Ses tanımanın "hayır" için ölçülen yanlış yazımları
+    'hayet', 'taya', 'ay ya', 'tiyet', 'hayırr', 'hayi', 'hayr',
   ];
 
   /// Kısa bir "evet" cevabı mı?
@@ -390,6 +398,10 @@ class ChatService extends ChangeNotifier {
       'tekrar', 'duymadim', 'duyamadim', 'gormedim', 'goremedim', 'anlamadim', 'anlayamadim',
       'bir daha soyle', 'bir daha sor', 'bir daha oku', 'ne dedin', 'ne dediniz', 'soru neydi', 'neydi soru',
       'kacirdim', 'yeniden sor', 'yeniden soyle',
+      // Ses tanımanın "tekrar et / duymadım" için ölçülen yanlış yazımları
+      'dekor et', 'dikor et', 'tekrar ver', 'take care let', 'buymadim', 'buyur madem', 'buy madem',
+      'buyurun adam', 'buyurun adim', 'doymatim', 'doyum atim', 'duymadami', 'duymadan', 'duyamadim',
+      'duymadik', 'duyamadik', 'anlamadik', 'gormedik',
     ];
     final padded = ' $n ';
     if (stems.any((st) => padded.contains(' $st'))) return true;

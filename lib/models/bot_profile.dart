@@ -308,6 +308,10 @@ class ConversationSettings {
   /// Yalnızca cümlenin başında aranır.
   List<String> wakeAliases;
 
+  /// Ses tanımanın sık yanlış yazdığı sözler: her satır "yanlış = doğru" (ör. "marhaba = merhaba").
+  /// Uygulamanın kendi listesine ek olarak tüm sorularda kullanılır.
+  List<String> heardFixes;
+
   /// Ad duyulmayınca ekranda gösterilecek uyarılar; {ad} robotun adıdır.
   List<String> wakeHints;
 
@@ -355,12 +359,14 @@ class ConversationSettings {
     List<String>? didYouMeanPhrases,
     List<String>? didYouMeanNoReplies,
     List<String>? wakeAliases,
+    List<String>? heardFixes,
     List<String>? wakeHints,
     this.wakeHintSpoken = false,
     List<String>? capabilityIntros,
     List<String>? unknownIntros,
     List<String>? topicOffers,
   })  : wakeAliases = wakeAliases ?? [],
+        heardFixes = heardFixes ?? [],
         wakeHints = wakeHints ?? ['Benimle konuşmak için önce adımı söyle: {ad}'],
         capabilityIntros = capabilityIntros ??
             ['Seninle neler yapabiliriz biliyor musun? {liste}. Hangisini istersin?',
@@ -415,6 +421,7 @@ class ConversationSettings {
         'didYouMeanPhrases': didYouMeanPhrases,
         'didYouMeanNoReplies': didYouMeanNoReplies,
         'wakeAliases': wakeAliases,
+        'heardFixes': heardFixes,
         'wakeHints': wakeHints,
         'wakeHintSpoken': wakeHintSpoken,
         'capabilityIntros': capabilityIntros,
@@ -475,6 +482,7 @@ class ConversationSettings {
       didYouMeanPhrases: j['didYouMeanPhrases'] is List ? _strList(j['didYouMeanPhrases']) : null,
       didYouMeanNoReplies: j['didYouMeanNoReplies'] is List ? _strList(j['didYouMeanNoReplies']) : null,
       wakeAliases: _strList(j['wakeAliases']),
+      heardFixes: _strList(j['heardFixes']),
       wakeHints: j['wakeHints'] is List ? _strList(j['wakeHints']) : null,
       wakeHintSpoken: _b(j['wakeHintSpoken'], false),
       capabilityIntros: j['capabilityIntros'] is List ? _strList(j['capabilityIntros']) : null,
