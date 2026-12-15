@@ -96,6 +96,9 @@ Aynı Wi‑Fi'daki bir telefon veya bilgisayardan tarayıcıyla açılır (adres
 - **Model Desteği:** [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) motoru üzerinde optimize edilmiş **OpenAI Whisper** ONNX modelleri (`Whisper Tiny`, `Whisper Base`, `Whisper Small`).
 - **Gizlilik ve Hız:** Ses verileri hiçbir sunucuya iletilmez, tamamen cihaz üzerinde işlenir.
 - **Akıllı Gürültü ve Sessizlik Filtresi:** Ortam seslerini süzer, konuşma bitiminde otomatik algılama ve işlem yapar.
+- **Akıllı dinleme:** [Silero VAD](https://github.com/snakers4/silero-vad) konuşmanın başını ve sonunu bulur; Whisper'a yalnızca konuşulan kısım gider.
+- **Cihaza göre hız testi:** Model ilk açıldığında bir cümle tanıtılıp süre ölçülür; tablet yavaşsa bir alt modele geçilir. Ayarlar → Dinleme ve Hız.
+- **"Bunu mu demek istedin?":** Soru tam çıkarılamayınca en yakın soru sorulur, çocuk "evet" derse cevap verilir.
 
 ### 🔊 2. Doğal Türkçe Ses Sentezi (TTS)
 - **Piper VITS Modelleri:** Yüksek kaliteli Türkçe ses modelleri (`DFKI Medium`, `Fettah Medium`, `İlkız Medium`, `Fahrettin Medium`).
@@ -290,6 +293,7 @@ Bu proje [MIT Lisansı](LICENSE) altında sunulmaktadır.
 - [EMA Lightning](https://huggingface.co/canberkkkkkk/ema-lightning) (Canberk Aslan) ve [Tiny-Voca Turkish](https://huggingface.co/oddadmix/tiny-voca-turkish) - Apache 2.0 Lisansı
 - [Okur](https://huggingface.co/ahakan/okur-tts) (Ahmet Hakan Beşel) ve [Ahenk Cep](https://huggingface.co/ozgurguler/ahenk-cep-tr) (Özgür Güler) - CC BY 4.0 Lisansı
 - [OpenAI Whisper](https://github.com/openai/whisper) - MIT Lisansı
+- [Silero VAD](https://github.com/snakers4/silero-vad) - MIT Lisansı (`assets/models/silero_vad.onnx`)
 - [Flutter](https://flutter.dev) - BSD 3-Clause Lisansı
 
 ---

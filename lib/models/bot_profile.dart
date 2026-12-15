@@ -34,6 +34,10 @@ const List<FeatureInfo> allFeatures = [
       'Hiçbir şey eşleşmezse "anlayamadım" gibi bir cevap verir. Gürültülü yerde kapatılabilir.', true),
   FeatureInfo('askRepeat', 'Duyup anlayamayınca tekrar iste',
       'Biri konuştu ama ne dediği çıkarılamadıysa "Bir daha söyler misin?" der. Böylece çocuk cevapsız kalmaz.', true),
+  FeatureInfo('smartListening', 'Akıllı dinleme',
+      'Konuşmayı sınıf gürültüsünden ayırır; konuşma bitince hemen cevap verir ve ses tanımaya yalnızca konuşulan kısmı gönderir.', true),
+  FeatureInfo('didYouMean', '"Bunu mu demek istedin?" diye sor',
+      'Cümle bir soruya tam benzemiyor ama yakınsa, cevap vermeden önce "Bunu mu demek istedin?" diye sorar; "evet" denirse cevaplar.', true),
   FeatureInfo('announcements', 'Zamanlı duyurular',
       'Belirlenen saatlerde duyuru yapar veya şarkı çalar.', true),
   FeatureInfo('music', 'Müzik / şarkı',
@@ -279,6 +283,15 @@ class ConversationSettings {
   /// Konuşma duyulup anlaşılamadığında söylenenler.
   List<String> askRepeatPhrases;
 
+  /// Konuşma başladıktan sonra en uzun dinleme (saniye).
+  int maxUtteranceSec;
+
+  /// "Bunu mu demek istedin?" cümleleri; {soru} yerine benzeyen soru gelir.
+  List<String> didYouMeanPhrases;
+
+  /// "Hayır" denince söylenenler.
+  List<String> didYouMeanNoReplies;
+
   ConversationSettings({
     List<String>? greetings,
     List<String>? fallbacks,
@@ -305,7 +318,12 @@ class ConversationSettings {
     this.noiseSuppress = false,
     this.voicePitch = 1.0,
     List<String>? askRepeatPhrases,
-  })  : askRepeatPhrases = askRepeatPhrases ??
+    this.maxUtteranceSec = 12,
+    List<String>? didYouMeanPhrases,
+    List<String>? didYouMeanNoReplies,
+  })  : didYouMeanPhrases = didYouMeanPhrases ?? ['Bunu mu demek istedin: {soru}?'],
+        didYouMeanNoReplies = didYouMeanNoReplies ?? ['Tamam, bir daha başka sözlerle söyler misin?'],
+        askRepeatPhrases = askRepeatPhrases ??
             ['Seni tam duyamadım, bir daha söyler misin?', 'Bir daha söyler misin? Bu sefer biraz daha yüksek sesle.'],
         facts = facts ?? [],
         factIntros = factIntros ?? [],
@@ -347,6 +365,9 @@ class ConversationSettings {
         'noiseSuppress': noiseSuppress,
         'voicePitch': voicePitch,
         'askRepeatPhrases': askRepeatPhrases,
+        'maxUtteranceSec': maxUtteranceSec,
+        'didYouMeanPhrases': didYouMeanPhrases,
+        'didYouMeanNoReplies': didYouMeanNoReplies,
       };
 
   factory ConversationSettings.fromJson(Map<String, dynamic>? j) {
@@ -377,6 +398,9 @@ class ConversationSettings {
       noiseSuppress: _b(j['noiseSuppress'], false),
       voicePitch: _d(j['voicePitch'], 1.0).clamp(0.8, 1.3),
       askRepeatPhrases: j['askRepeatPhrases'] is List ? _strList(j['askRepeatPhrases']) : null,
+      maxUtteranceSec: _i(j['maxUtteranceSec'], 12).clamp(5, 30),
+      didYouMeanPhrases: j['didYouMeanPhrases'] is List ? _strList(j['didYouMeanPhrases']) : null,
+      didYouMeanNoReplies: j['didYouMeanNoReplies'] is List ? _strList(j['didYouMeanNoReplies']) : null,
     );
   }
 }
@@ -548,7 +572,7 @@ class BotProfile {
   static bool aiSupported = false;
 
   /// Yapay zekâ modunda da çalışmaya devam eden özellikler (dinleme ve ekran).
-  static const aiKeepFeatures = {'autoListen', 'wakeWord', 'touchToTalk', 'subtitles', 'askRepeat', 'clock', 'remotePanel', 'idleExpressions', 'sleepSchedule'};
+  static const aiKeepFeatures = {'autoListen', 'wakeWord', 'touchToTalk', 'subtitles', 'askRepeat', 'smartListening', 'clock', 'remotePanel', 'idleExpressions', 'sleepSchedule'};
 
   /// Yapay zekâ sohbet modu şu an etkin mi (açık, model seçili ve bilgisayar sürümü).
   bool get aiActive => aiSupported && ai.enabled && ai.model.trim().isNotEmpty;

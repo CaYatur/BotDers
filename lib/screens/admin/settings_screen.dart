@@ -6,6 +6,7 @@ import '../../services/storage_service.dart';
 import '../../services/profile_service.dart';
 import '../../services/model_service.dart';
 import '../../services/voice_service.dart';
+import '../../services/stt_tuner.dart';
 import '../model_setup_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -173,6 +174,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
             _buildModelManagementCard(context),
             const SizedBox(height: 20),
             _buildVoiceModelSelectionCard(context),
+            const SizedBox(height: 20),
+            _buildListeningCard(context),
             const SizedBox(height: 20),
             _buildMascotSelectionCard(context),
             const SizedBox(height: 20),
@@ -358,6 +361,170 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     : null,
               );
             }),
+          ],
+        ),
+      ),
+    );
+  }
+
+  static const _micSourceNames = {
+    'voiceRecognition': 'Ses tanıma (önerilen)',
+    'mic': 'Düz mikrofon',
+    'voiceCommunication': 'Görüşme (cihazın gürültü engellemesiyle)',
+    'camcorder': 'Kamera mikrofonu',
+    'unprocessed': 'İşlenmemiş ham ses',
+  };
+
+  /// Bu tablete özel dinleme ayarları: hız testi, model seçimi, iş parçacığı, mikrofon.
+  Widget _buildListeningCard(BuildContext context) {
+    final storage = context.watch<StorageService>();
+    final tuner = context.watch<SttTuner>();
+    final voice = context.watch<VoiceService>();
+    final models = context.watch<ModelService>();
+    final bench = tuner.activeBenchMs;
+    final threads = storage.sttThreads;
+    const grey = TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Colors.grey);
+
+    Future<void> applyThreads(int v) async {
+      await storage.setSttThreads(v);
+      VoiceService.sttThreadsOverride = v;
+      await voice.reinitialize();
+    }
+
+    return Card(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      elevation: 4,
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Row(
+              children: [
+                Icon(Icons.hearing, color: Color(0xFF673AB7)),
+                SizedBox(width: 8),
+                Expanded(
+                  child: Text('Dinleme ve Hız (bu cihaz)',
+                      style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            const Text(
+              'Bu ayarlar yalnızca bu cihazda geçerlidir; profil dışa aktarılınca taşınmaz.',
+              style: TextStyle(fontSize: 12, color: Colors.grey),
+            ),
+            const SizedBox(height: 12),
+            const Text('Ses tanıma hızı', style: grey),
+            const SizedBox(height: 4),
+            Text(
+              bench == null
+                  ? '${models.activeSttId} için henüz hız testi yapılmadı.'
+                  : '${models.activeSttId}, ${VoiceService.sttThreadCount()} iş parçacığı: '
+                      'bir cümleyi ${(bench / 1000).toStringAsFixed(1)} saniyede tanıyor.',
+              style: const TextStyle(fontSize: 13),
+            ),
+            if (voice.lastSttMs != null)
+              Text(
+                'Son konuşma: ${(voice.lastSttAudioMs / 1000).toStringAsFixed(1)} sn ses, '
+                '${(voice.lastSttMs! / 1000).toStringAsFixed(1)} sn\'de tanındı.',
+                style: const TextStyle(fontSize: 12, color: Colors.grey),
+              ),
+            if (tuner.status.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(tuner.status, style: const TextStyle(fontSize: 12, color: Color(0xFF673AB7))),
+              ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                ElevatedButton.icon(
+                  icon: tuner.running
+                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.speed),
+                  label: const Text('Hız testi yap'),
+                  onPressed: tuner.running || !voice.canListen
+                      ? null
+                      : () => tuner.runTest(autoSwitch: storage.sttAutoPick),
+                ),
+              ],
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Yavaşsa daha hafif modele geç'),
+              subtitle: const Text(
+                  'Model ilk kez açıldığında hız testi yapılır; sınırı aşarsa bir alt modele (Turbo → Small → Base) geçilir.'),
+              value: storage.sttAutoPick,
+              onChanged: (v) => storage.setSttAutoPick(v),
+            ),
+            Text('Yavaş sayılma sınırı: ${(storage.sttSlowLimitMs / 1000).toStringAsFixed(1)} sn', style: grey),
+            Slider(
+              value: (storage.sttSlowLimitMs / 1000).clamp(2.0, 15.0),
+              min: 2,
+              max: 15,
+              divisions: 26,
+              label: '${(storage.sttSlowLimitMs / 1000).toStringAsFixed(1)} sn',
+              onChanged: (v) => storage.setSttSlowLimitMs((v * 1000).round()),
+            ),
+            Row(
+              children: [
+                const Expanded(child: Text('İş parçacığı sayısı', style: grey)),
+                DropdownButton<int>(
+                  value: const [0, 1, 2, 3, 4, 6].contains(threads) ? threads : 0,
+                  items: [
+                    DropdownMenuItem(
+                        value: 0, child: Text('Otomatik (${VoiceService.sttThreadCount()})')),
+                    for (final n in const [1, 2, 3, 4, 6]) DropdownMenuItem(value: n, child: Text('$n')),
+                  ],
+                  onChanged: (v) {
+                    if (v != null && v != threads) applyThreads(v);
+                  },
+                ),
+              ],
+            ),
+            const Text(
+              'Tabletlerde 2 genellikle en akıcısıdır; çok iş parçacığı tableti ısıtıp yavaşlatabilir.',
+              style: TextStyle(fontSize: 12, color: Colors.grey),
+            ),
+            if (Platform.isAndroid) ...[
+              const Divider(height: 28),
+              const Text('Mikrofon', style: grey),
+              Row(
+                children: [
+                  const Expanded(child: Text('Mikrofon kaynağı')),
+                  DropdownButton<String>(
+                    value: _micSourceNames.containsKey(storage.micSource) ? storage.micSource : 'voiceRecognition',
+                    items: [
+                      for (final e in _micSourceNames.entries)
+                        DropdownMenuItem(value: e.key, child: Text(e.value, style: const TextStyle(fontSize: 13))),
+                    ],
+                    onChanged: (v) async {
+                      if (v == null) return;
+                      await storage.setMicSource(v);
+                      voice.micSource = v;
+                    },
+                  ),
+                ],
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Cihazın otomatik ses yükseltmesi'),
+                subtitle: const Text(
+                    'Ucuz mikrofonlarda arka plan uğultusunu da büyütüyorsa kapatın; uygulama sesi kendisi de yükseltir.'),
+                value: storage.micAutoGain,
+                onChanged: (v) async {
+                  await storage.setMicAutoGain(v);
+                  voice.micAutoGain = v;
+                },
+              ),
+              const Text(
+                'Robot çocukları kötü duyuyorsa önce "Ses tanıma", olmazsa "Düz mikrofon" ya da "Görüşme" deneyin. '
+                'Değişiklik bir sonraki dinlemede geçerli olur.',
+                style: TextStyle(fontSize: 12, color: Colors.grey),
+              ),
+            ],
           ],
         ),
       ),

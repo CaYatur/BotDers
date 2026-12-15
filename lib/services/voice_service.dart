@@ -5,11 +5,14 @@ import 'package:flutter/foundation.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:record/record.dart';
 import 'package:sherpa_onnx/sherpa_onnx.dart' as sherpa;
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:path_provider/path_provider.dart';
 import 'model_service.dart';
+import 'vad_worker.dart';
 import 'audio_prep.dart';
 import 'sherpa_worker.dart';
 import 'wav_encoder.dart';
+import 'text_matcher.dart';
 
 /// idle: boşta, listening: dinliyor, thinking: duyduğunu yazıya çeviriyor, speaking: konuşuyor
 enum VoiceState { idle, listening, thinking, speaking }
@@ -76,6 +79,39 @@ class VoiceService extends ChangeNotifier {
   /// Cihazın gürültü azaltmasını kullan.
   bool noiseSuppress = false;
 
+  /// Android mikrofon kaynağı (cihaza özel ayar). Varsayılan, ses tanıma için ayarlanmış yoldur.
+  String micSource = 'voiceRecognition';
+
+  /// Telefonun kendi otomatik ses yükseltmesi.
+  bool micAutoGain = true;
+
+  static const micSources = ['voiceRecognition', 'mic', 'voiceCommunication', 'camcorder', 'unprocessed'];
+
+  static AndroidAudioSource androidSource(String id) => switch (id) {
+        'mic' => AndroidAudioSource.mic,
+        'voiceCommunication' => AndroidAudioSource.voiceCommunication,
+        'camcorder' => AndroidAudioSource.camcorder,
+        'unprocessed' => AndroidAudioSource.unprocessed,
+        _ => AndroidAudioSource.voiceRecognition,
+      };
+
+  /// Akıllı dinleme: konuşmayı gürültüden Silero VAD ile ayırır, ses tanımaya yalnızca
+  /// konuşulan kısmı gönderir. Kapalıysa ya da algılayıcı açılamazsa ses düzeyine bakılır.
+  bool useVad = true;
+
+  /// Konuşma başladıktan sonra en uzun dinleme (saniye). Gürültülü sınıfta konuşma bitmiş
+  /// sayılmasa bile bu süre dolunca duyulan kısım tanımaya gönderilir.
+  int maxUtteranceSec = 12;
+
+  /// Son ses tanımanın süresi (ms) ve hangi modelle yapıldığı (tanı bilgisi için).
+  int? lastSttMs;
+  String lastSttModel = '';
+  int lastSttAudioMs = 0;
+
+  /// Akıllı dinleme şu an çalışıyor mu?
+  bool get vadActive => useVad && _vad?.alive == true;
+  bool get vadAvailable => _vad?.alive == true;
+
   /// Konuşma sesinin perdesi (1.0 = modelin kendi sesi).
   double voicePitch = 1.0;
 
@@ -133,6 +169,19 @@ class VoiceService extends ChangeNotifier {
   Completer<void>? _speakCompleter;
   int _ttsCounter = 0;
 
+  // Akıllı dinleme (VAD) ile akış kaydı
+  VadWorker? _vad;
+  StreamSubscription<Uint8List>? _streamSub;
+  bool _streamMode = false;
+  final List<Float32List> _chunks = [];
+  int _bufOffset = 0; // _chunks[0]'ın kayıttaki yeri (örnek)
+  int _bufLen = 0;
+  int? _carryByte;
+  final List<SpeechSpan> _spans = [];
+  Timer? _utteranceTimer;
+  bool _vadSpeaking = false;
+  bool _finishing = false;
+
   // Dudak senkronu: konuşma sesinin 20 ms'lik dilimlerdeki şiddeti (0..1)
   Float32List _mouthEnvelope = Float32List(0);
   DateTime? _playStart;
@@ -167,6 +216,7 @@ class VoiceService extends ChangeNotifier {
     if (_modelService.areModelsReady) {
       await _initSherpa();
     }
+    await _initVad();
 
     await _setupPlayer();
 
@@ -290,12 +340,39 @@ class VoiceService extends ChangeNotifier {
     debugPrint('Using sherpa_onnx: $_useSherpa (TTS: $canSpeak, STT: $canListen)');
   }
 
-  /// Ses tanımada kullanılacak çekirdek sayısı: cihazın yarısı kadar, 2 ile 4 arası.
+  /// Ses tanımanın çekirdek sayısı için elle seçilen değer (0 = otomatik).
+  static int sttThreadsOverride = 0;
+
+  /// Ses tanımada kullanılacak çekirdek sayısı.
+  /// Tablette (Android) 2: kalan çekirdekler yüz animasyonuna ve dinlemeye kalır, yüz takılmaz.
+  /// Bilgisayarda çekirdeklerin yarısı, 2 ile 4 arası.
   static int sttThreadCount() {
+    if (sttThreadsOverride > 0) return sttThreadsOverride.clamp(1, 8);
     try {
-      return (Platform.numberOfProcessors ~/ 2).clamp(2, 4);
+      final cores = Platform.numberOfProcessors;
+      if (Platform.isAndroid || Platform.isIOS) return cores >= 4 ? 2 : 1;
+      return (cores ~/ 2).clamp(2, 4);
     } catch (_) {
       return 2;
+    }
+  }
+
+  /// Silero VAD modelini uygulamanın içinden çıkarıp konuşma algılayıcıyı başlatır.
+  Future<void> _initVad() async {
+    if (kIsWeb || _vad != null) return;
+    try {
+      final dir = await getApplicationSupportDirectory();
+      final file = File('${dir.path}${Platform.pathSeparator}silero_vad.onnx');
+      final data = await rootBundle.load('assets/models/silero_vad.onnx');
+      if (!file.existsSync() || file.lengthSync() != data.lengthInBytes) {
+        await file.writeAsBytes(data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes), flush: true);
+      }
+      _vad = await VadWorker.start(file.path);
+      _vad?.onUpdate = _onVadUpdate;
+      debugPrint('Akıllı dinleme (VAD): ${_vad != null}');
+    } catch (e) {
+      debugPrint('Akıllı dinleme açılamadı: $e');
+      _vad = null;
     }
   }
 
@@ -377,7 +454,186 @@ class VoiceService extends ChangeNotifier {
     await _startRecording();
   }
 
+  RecordConfig _recordConfig(AudioEncoder encoder) => RecordConfig(
+        encoder: encoder,
+        numChannels: 1,
+        sampleRate: 16000,
+        bitRate: 256000,
+        autoGain: micAutoGain,
+        noiseSuppress: noiseSuppress,
+        // Robot konuşurken dinlemediği için yankı gidermeye gerek yok; bazı tabletlerde
+        // yankı giderme ses yolunu "telefon görüşmesi" kipine alıp hoparlörü kısıyor.
+        echoCancel: false,
+        androidConfig: AndroidRecordConfig(
+          audioSource: androidSource(micSource),
+          manageBluetooth: false,
+        ),
+      );
+
   Future<void> _startRecording() async {
+    if (vadActive) {
+      if (await _startStreamRecording()) return;
+      // Akış kaydı açılamadıysa eski yönteme (dosyaya kayıt) dön.
+    }
+    await _startFileRecording();
+  }
+
+  /// Akıllı dinleme: mikrofon sesi parça parça gelir, konuşma algılayıcıya verilir.
+  Future<bool> _startStreamRecording() async {
+    try {
+      final hasPermission = await _recorder.hasPermission();
+      if (!hasPermission) {
+        debugPrint('Microphone permission denied');
+        _state = VoiceState.idle;
+        notifyListeners();
+        return true;
+      }
+      _resetStreamState();
+      _vad!.begin();
+      final stream = await _recorder.startStream(_recordConfig(AudioEncoder.pcm16bits));
+      _streamMode = true;
+      _streamSub = stream.listen(_onAudioChunk, onError: (e) => debugPrint('Mikrofon akışı: $e'));
+      return true;
+    } catch (e) {
+      debugPrint('Akış kaydı açılamadı: $e');
+      _streamMode = false;
+      await _streamSub?.cancel();
+      _streamSub = null;
+      try {
+        if (await _recorder.isRecording()) await _recorder.stop();
+      } catch (_) {}
+      return false;
+    }
+  }
+
+  void _resetStreamState() {
+    _chunks.clear();
+    _bufOffset = 0;
+    _bufLen = 0;
+    _carryByte = null;
+    _spans.clear();
+    _speechDetected = false;
+    _vadSpeaking = false;
+    _voicedMs = 0;
+    _peakDb = -160;
+    _finishing = false;
+    _utteranceTimer?.cancel();
+    _utteranceTimer = null;
+  }
+
+  /// Konuşma başlamadan önce tutulan ses (ilk hece kırpılmasın diye).
+  static const int _preRollSamples = 16000 * 2;
+
+  void _onAudioChunk(Uint8List bytes) {
+    if (!_streamMode || _state != VoiceState.listening || _finishing) return;
+    // 16 bit örnekler; parça tek sayıda bayt ile bölünmüş olabilir.
+    var data = bytes;
+    if (_carryByte != null) {
+      data = Uint8List(bytes.length + 1)
+        ..[0] = _carryByte!
+        ..setRange(1, bytes.length + 1, bytes);
+      _carryByte = null;
+    }
+    if (data.length.isOdd) {
+      _carryByte = data.last;
+      data = Uint8List.sublistView(data, 0, data.length - 1);
+    }
+    final n = data.length ~/ 2;
+    if (n == 0) return;
+    final bd = ByteData.sublistView(data);
+    final f = Float32List(n);
+    double sum = 0;
+    for (var i = 0; i < n; i++) {
+      final v = bd.getInt16(i * 2, Endian.little) / 32768.0;
+      f[i] = v;
+      sum += v * v;
+    }
+    _chunks.add(f);
+    _bufLen += n;
+    _vad!.feed(f);
+
+    // Ses düzeyi: yüzdeki mikrofon göstergesi ve gürültü uyarısı için.
+    final rms = math.sqrt(sum / n);
+    final db = rms > 0 ? 20 * math.log(rms) / math.ln10 : -160.0;
+    lastDb = db;
+    lastDbAt = DateTime.now();
+    _micLevel = ((db + 50) / 40).clamp(0.0, 1.0);
+    if (_vadSpeaking) {
+      if (db > _peakDb) _peakDb = db;
+    } else if (db.isFinite) {
+      _noiseFloorDb = db < _noiseFloorDb
+          ? _noiseFloorDb * 0.7 + db * 0.3
+          : _noiseFloorDb + (db - _noiseFloorDb) * 0.03;
+      _noiseFloorDb = _noiseFloorDb.clamp(-70.0, -25.0);
+    }
+
+    // Konuşma yokken eski sesi at (bellek dolmasın); konuşma başladıysa hepsini tut.
+    if (!_speechDetected) {
+      while (_chunks.length > 1 && _bufLen - _chunks.first.length >= _preRollSamples) {
+        _bufLen -= _chunks.first.length;
+        _bufOffset += _chunks.first.length;
+        _chunks.removeAt(0);
+      }
+    }
+  }
+
+  void _onVadUpdate(bool speaking, List<SpeechSpan> spans) {
+    if (!_streamMode || _state != VoiceState.listening || _finishing) return;
+    _spans.addAll(spans);
+    final wasSpeaking = _vadSpeaking;
+    _vadSpeaking = speaking;
+    if (speaking || spans.isNotEmpty) {
+      if (!_speechDetected) {
+        _speechDetected = true;
+        debugPrint('Konuşma algılandı (VAD)');
+        _utteranceTimer?.cancel();
+        _utteranceTimer = Timer(Duration(seconds: maxUtteranceSec), () {
+          debugPrint('En uzun konuşma süresi doldu');
+          stopListening();
+        });
+        notifyListeners();
+      }
+    }
+    if (speaking) {
+      _silenceTimer?.cancel();
+      _silenceTimer = null;
+    } else if (_speechDetected && _silenceTimer == null) {
+      // Algılayıcı sessizliği ~0,3 sn gecikmeyle bildirir; bekleme süresinden düş.
+      final wait = math.max(300, silenceMs - 300);
+      _silenceTimer = Timer(Duration(milliseconds: wait), () => stopListening());
+    }
+    if (wasSpeaking != speaking) notifyListeners();
+  }
+
+  /// Akış kaydını bitirir; konuşma bölümlerini kesip döndürür (yoksa null).
+  Future<Float32List?> _finishStream() async {
+    _finishing = true;
+    await _streamSub?.cancel();
+    _streamSub = null;
+    try {
+      if (await _recorder.isRecording()) await _recorder.stop();
+    } catch (_) {}
+    _streamMode = false;
+    final rest = await _vad!.finish();
+    _spans.addAll(rest);
+    if (!_speechDetected && _spans.isEmpty) return null;
+    final audio = Float32List(_bufLen);
+    var pos = 0;
+    for (final c in _chunks) {
+      audio.setRange(pos, pos + c.length, c);
+      pos += c.length;
+    }
+    _chunks.clear();
+    var spans = List<SpeechSpan>.from(_spans);
+    if (spans.isEmpty) {
+      // Algılayıcı konuşmayı bölüm olarak bitiremediyse kaydın kendisini kullan.
+      spans = [SpeechSpan(_bufOffset, _bufLen)];
+    }
+    _voicedMs = SpeechAssembler.voicedMs(spans);
+    return SpeechAssembler.assemble(audio, _bufOffset, spans);
+  }
+
+  Future<void> _startFileRecording() async {
     try {
       final hasPermission = await _recorder.hasPermission();
       if (!hasPermission) {
@@ -389,24 +645,8 @@ class VoiceService extends ChangeNotifier {
 
       final recordPath = '$_tempDir${Platform.pathSeparator}stt_recording.wav';
 
-      await _recorder.start(
-        RecordConfig(
-          encoder: AudioEncoder.wav,
-          numChannels: 1,
-          sampleRate: 16000,
-          bitRate: 256000,
-          autoGain: true,
-          noiseSuppress: noiseSuppress,
-          // Robot konuşurken dinlemediği için yankı gidermeye gerek yok; bazı tabletlerde
-          // yankı giderme ses yolunu "telefon görüşmesi" kipine alıp hoparlörü kısıyor.
-          echoCancel: false,
-          androidConfig: const AndroidRecordConfig(
-            audioSource: AndroidAudioSource.voiceRecognition,
-            manageBluetooth: false,
-          ),
-        ),
-        path: recordPath,
-      );
+      _streamMode = false;
+      await _recorder.start(_recordConfig(AudioEncoder.wav), path: recordPath);
 
       _speechDetected = false;
       _voicedMs = 0;
@@ -426,6 +666,8 @@ class VoiceService extends ChangeNotifier {
             if (!_speechDetected) {
               _speechDetected = true;
               debugPrint('Speech detected (${db.toStringAsFixed(1)} dB, eşik ${thr.toStringAsFixed(1)})');
+              _utteranceTimer?.cancel();
+              _utteranceTimer = Timer(Duration(seconds: maxUtteranceSec), () => stopListening());
             }
             _voicedMs += _pollMs;
             if (db > _peakDb) _peakDb = db;
@@ -463,6 +705,7 @@ class VoiceService extends ChangeNotifier {
   }
 
   Future<void> _restartRecording() async {
+    if (_streamMode) return; // akış kaydında eski ses zaten atılıyor
     _amplitudePoller?.cancel();
     _silenceTimer?.cancel();
     try {
@@ -474,6 +717,8 @@ class VoiceService extends ChangeNotifier {
   }
 
   void _stopTimers() {
+    _utteranceTimer?.cancel();
+    _utteranceTimer = null;
     _recordingTimer?.cancel();
     _silenceTimer?.cancel();
     _silenceTimer = null;
@@ -484,6 +729,14 @@ class VoiceService extends ChangeNotifier {
   /// Dinlemeyi bırakır ve kaydı çöpe atar (sonuç üretmez).
   Future<void> cancelListening() async {
     _stopTimers();
+    if (_streamMode) {
+      _finishing = true;
+      _streamMode = false;
+      await _streamSub?.cancel();
+      _streamSub = null;
+      _chunks.clear();
+      _vadSpeaking = false;
+    }
     try {
       if (await _recorder.isRecording()) await _recorder.stop();
     } catch (_) {}
@@ -496,6 +749,25 @@ class VoiceService extends ChangeNotifier {
   /// Dinlemeyi bitirir ve kaydedileni yazıya çevirir.
   Future<void> stopListening() async {
     _stopTimers();
+    if (_streamMode) {
+      if (_finishing) return;
+      Float32List? speech;
+      try {
+        speech = await _finishStream();
+      } catch (e) {
+        debugPrint('Akış kaydı bitirilemedi: $e');
+      }
+      _vadSpeaking = false;
+      if (_state != VoiceState.listening) return;
+      if (speech == null || speech.isEmpty) {
+        _state = VoiceState.idle;
+        notifyListeners();
+        _scheduleAutoListen(delayMs: 300);
+        return;
+      }
+      await _processSamples(speech, _voicedMs, prepared: false);
+      return;
+    }
     try {
       if (await _recorder.isRecording()) {
         final path = await _recorder.stop();
@@ -543,22 +815,50 @@ class VoiceService extends ChangeNotifier {
         _scheduleAutoListen(delayMs: 300);
         return;
       }
-
       _state = VoiceState.thinking;
       notifyListeners();
-
       final bytes = await file.readAsBytes();
       final raw = _readWavSamples(bytes);
-      final samples = raw == null || raw.isEmpty ? raw : AudioPrep.prepare(raw, 16000);
-      if (samples == null || samples.isEmpty) {
+      await _processSamples(raw ?? Float32List(0), voicedMs, prepared: false);
+    } catch (e) {
+      debugPrint('Process recording error: $e');
+      _state = VoiceState.idle;
+      notifyListeners();
+      _scheduleAutoListen(delayMs: 800);
+    } finally {
+      try {
+        await file.delete();
+      } catch (_) {}
+    }
+  }
+
+  /// Duyulan sesi yazıya çevirir ve sonucu iletir.
+  Future<void> _processSamples(Float32List raw, int voicedMs, {required bool prepared}) async {
+    try {
+      if (voicedMs < _minVoicedMs || raw.isEmpty) {
+        _state = VoiceState.idle;
+        notifyListeners();
+        _scheduleAutoListen(delayMs: 300);
+        return;
+      }
+      if (_state != VoiceState.thinking) {
+        _state = VoiceState.thinking;
+        notifyListeners();
+      }
+      final samples = prepared ? raw : AudioPrep.prepare(raw, 16000);
+      if (samples.isEmpty) {
         _state = VoiceState.idle;
         notifyListeners();
         _scheduleAutoListen(delayMs: 300);
         return;
       }
 
+      final sw = Stopwatch()..start();
       final text = _cleanWhisperText((await _recognize(samples)) ?? '');
-      debugPrint('STT result: "$text"');
+      lastSttMs = sw.elapsedMilliseconds;
+      lastSttModel = _modelService.activeSttModel.name;
+      lastSttAudioMs = samples.length * 1000 ~/ 16000;
+      debugPrint('STT result: "$text" (${lastSttMs} ms, ${lastSttAudioMs} ms ses)');
 
       if (_state != VoiceState.thinking) return; // bu arada başka bir şey (duyuru vb.) başladı
 
@@ -580,15 +880,70 @@ class VoiceService extends ChangeNotifier {
       _state = VoiceState.idle;
       notifyListeners();
       _scheduleAutoListen(delayMs: 800);
-    } finally {
-      try {
-        await file.delete();
-      } catch (_) {}
     }
   }
 
+  /// Ses tanıma hız testi: kısa bir cümleyi (varsa robotun kendi sesiyle söyletip) yazıya
+  /// çevirir ve süresini ölçer. İlk çalıştırma yavaş çıkarsa bir kez daha dener ve kısasını alır.
+  Future<SttBenchmark?> benchmarkStt({String sentence = benchmarkSentence}) async {
+    if (!canListen) return null;
+    Float32List audio;
+    TtsAudio? spoken;
+    if (canSpeak) {
+      try {
+        spoken = await _synthesize(sentence, 1.0);
+      } catch (_) {}
+    }
+    if (spoken != null && spoken.samples.isNotEmpty) {
+      audio = AudioPrep.resample(spoken.samples, spoken.sampleRate, 16000);
+    } else {
+      // Konuşma sesi yoksa 4 saniyelik hafif gürültü (süre ölçümü için yeterli).
+      final rng = math.Random(7);
+      audio = Float32List(16000 * 4);
+      for (var i = 0; i < audio.length; i++) {
+        audio[i] = (rng.nextDouble() - 0.5) * 0.02;
+      }
+    }
+    audio = AudioPrep.prepare(audio, 16000);
+    String text = '';
+    int best = 1 << 30;
+    for (var attempt = 0; attempt < 2; attempt++) {
+      final sw = Stopwatch()..start();
+      final r = await _recognize(audio);
+      final ms = sw.elapsedMilliseconds;
+      if (r == null) return null;
+      text = _cleanWhisperText(r);
+      if (ms < best) best = ms;
+      // İlk deneme makul çıktıysa ikinciye gerek yok.
+      if (best < 2500) break;
+    }
+    return SttBenchmark(
+      modelId: _modelService.activeSttId,
+      threads: sttThreadCount(),
+      ms: best,
+      heard: text,
+      expected: spoken != null ? sentence : '',
+    );
+  }
+
+  static const String benchmarkSentence = 'Merhaba, bugün okulda resim dersi var mı?';
+
   /// Whisper sessizlikte bazen "Altyazı M.K." gibi uydurma metinler üretir; bunları ayıklar.
-  String _cleanWhisperText(String t) {
+  String _cleanWhisperText(String t) => cleanWhisperText(t);
+
+  /// Whisper'ın gürültüyü konuşma sanınca yazdığı etiketler. Metnin tamamı bunlardan biriyse
+  /// çocuk bir şey söylememiş, Whisper yalnızca arka plandaki sesi adlandırmıştır.
+  static const noiseLabels = {
+    'muzik', 'jenerik', 'muzik jenerik', 'hareketli muzik', 'gerilim muzigi', 'aksiyon muzigi',
+    'konusma', 'konusma sesleri', 'sesler', 'gurultu', 'alkis', 'alkislar', 'gulusmeler',
+    'gulme', 'kahkaha', 'aglama', 'agliyor', 'bebek agliyor', 'kadin konusuyor',
+    'erkek konusuyor', 'arapca konusuyor', 'arapca konusur', 'arapca konusurlar',
+    'ingilizce konusuyor', 'yabanci dilde konusuyor', 'anlasilmayan konusma', 'sessizlik',
+    'nefes', 'oksurur', 'oksuruk', 'kapi kapandi', 'telefon caliyor', 'zil sesi',
+  };
+
+  /// Whisper çıktısını temizler (sınamalarda doğrudan kullanılabilsin diye statik).
+  static String cleanWhisperText(String t) {
     var text = t.trim();
     if (text.isEmpty) return '';
     final lower = text.toLowerCase();
@@ -603,7 +958,48 @@ class VoiceService extends ChangeNotifier {
     text = text.replaceAll(RegExp(r'\s+'), ' ').trim();
     if (text.isEmpty) return '';
     text = text.replaceAll(RegExp(r'^[.,!?;:\s]+|[.,!?;:\s]+$'), '');
-    return text;
+    if (noiseLabels.contains(TextMatcher.normalize(text))) return '';
+    return collapseRepeats(text);
+  }
+
+  /// Whisper takılınca aynı sözü üst üste yazar ("bu bir şeye bu bir şeye bu bir şeye…").
+  /// Art arda üç ve daha fazla yinelenen 1–4 kelimelik öbekleri tek bir öbeğe indirir.
+  static String collapseRepeats(String text) {
+    var words = text.split(' ');
+    if (words.length < 3) return text;
+    String key(String w) => TextMatcher.normalize(w);
+    var changed = true;
+    while (changed) {
+      changed = false;
+      for (var n = 1; n <= 4 && !changed; n++) {
+        for (var i = 0; i + 3 * n <= words.length && !changed; i++) {
+          var reps = 1;
+          while (i + (reps + 1) * n <= words.length) {
+            var same = true;
+            for (var k = 0; k < n; k++) {
+              if (key(words[i + k]) != key(words[i + reps * n + k])) {
+                same = false;
+                break;
+              }
+            }
+            if (!same) break;
+            reps++;
+          }
+          // Yarım kalan son yineleme de ("… bu bir şeye bu") atılır.
+          var end = i + reps * n;
+          if (reps >= 3) {
+            var k = 0;
+            while (end + k < words.length && k < n && key(words[end + k]) == key(words[i + k])) {
+              k++;
+            }
+            if (end + k == words.length) end += k;
+            words = [...words.sublist(0, i + n), ...words.sublist(end)];
+            changed = true;
+          }
+        }
+      }
+    }
+    return words.join(' ');
   }
 
   Float32List? _readWavSamples(Uint8List bytes) {
@@ -813,6 +1209,8 @@ class VoiceService extends ChangeNotifier {
   @override
   void dispose() {
     _stopTimers();
+    _streamSub?.cancel();
+    _vad?.dispose();
     _recorder.dispose();
     _completeSub?.cancel();
     _audioPlayer.dispose();
@@ -822,4 +1220,20 @@ class VoiceService extends ChangeNotifier {
     _sherpaRecognizer?.free();
     super.dispose();
   }
+}
+
+/// Ses tanıma hız testinin sonucu.
+class SttBenchmark {
+  final String modelId;
+  final int threads;
+  final int ms;
+  final String heard;
+  final String expected;
+  const SttBenchmark({
+    required this.modelId,
+    required this.threads,
+    required this.ms,
+    this.heard = '',
+    this.expected = '',
+  });
 }

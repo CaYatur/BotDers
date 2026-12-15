@@ -117,12 +117,63 @@ class TextMatcher {
     return 1 - levenshtein(a, b) / m;
   }
 
+  /// Konuşurken söylenen ama anlam taşımayan dolgu sözcükler ("şey", "ııı", "hmm").
+  /// Normalize edilmiş hâlleriyle.
+  static const Set<String> fillers = {
+    'sey', 'seyy', 'ee', 'eee', 'eeee', 'ii', 'iii', 'iiii', 'hm', 'hmm', 'hmmm', 'mm', 'mmm',
+    'aa', 'aaa', 'eh', 'ehh', 'ah', 'imm', 'im',
+  };
+
+  /// Dolgu sözcükleri çıkarır (geriye bir şey kalmıyorsa metni olduğu gibi bırakır).
+  static String dropFillers(String normalized) {
+    final t = tokens(normalized);
+    final kept = t.where((w) => !fillers.contains(w)).toList();
+    return kept.isEmpty ? normalized : kept.join(' ');
+  }
+
+  /// Sesçe yakın harfleri birleştirir. Ses tanıma çocukların söylediğini çoğu zaman benzer bir
+  /// sesle yazar ("kitap" yerine "gitap", "nasılsın" yerine "nasılsın" ama "zaman" yerine "saman");
+  /// bu anahtar o farkları yok sayar. Normalize edilmiş tek kelime alır.
+  static String phonetic(String token) {
+    const map = {'p': 'b', 't': 'd', 'k': 'g', 'f': 'v', 'z': 's', 'j': 'c', 'w': 'v', 'q': 'g', 'x': 'g'};
+    const vowels = 'aeiou';
+    final buf = StringBuffer();
+    String prev = '';
+    for (var i = 0; i < token.length; i++) {
+      var ch = token[i];
+      ch = map[ch] ?? ch;
+      // "ğ" (katlanmış hâliyle g) ünlüler arasında ya da sonda çoğu zaman duyulmaz.
+      if (ch == 'g' && i > 0 && vowels.contains(token[i - 1]) &&
+          (i == token.length - 1 || vowels.contains(token[i + 1]))) {
+        continue;
+      }
+      // "h" ünlüden sonra çoğu zaman yutulur ("bahçe" / "baçe").
+      if (ch == 'h' && i > 0 && vowels.contains(token[i - 1])) continue;
+      if (ch == prev) continue; // çift harf
+      buf.write(ch);
+      prev = ch;
+    }
+    return buf.toString();
+  }
+
   /// İki kelimenin benzerliği (0..1). Girişteki kelimenin ek almış olmasını tolere eder.
   static double tokenSimilarity(String phraseToken, String inputToken) {
     if (phraseToken == inputToken) return 1;
     if (phraseToken.length >= 3 && inputToken.startsWith(phraseToken)) return 0.9;
     if (inputToken.length >= 4 && phraseToken.startsWith(inputToken)) return 0.8;
-    return ratio(phraseToken, inputToken);
+    final base = ratio(phraseToken, inputToken);
+    if (phraseToken.length < 3 || inputToken.length < 3) return base;
+    // Sesçe benzerlik: biraz daha düşük puanla sayılır.
+    final pp = phonetic(phraseToken), pi = phonetic(inputToken);
+    double ph;
+    if (pp == pi) {
+      ph = 0.9;
+    } else if (pp.length >= 3 && pi.startsWith(pp)) {
+      ph = 0.85;
+    } else {
+      ph = ratio(pp, pi) * 0.9;
+    }
+    return math.max(base, ph);
   }
 
   /// Bir girişin bir soru söylenişine ne kadar benzediği (0..1). İkisi de normalize edilmiş olmalı.
@@ -198,7 +249,7 @@ class QaMatch<T> {
 /// Bir listede en iyi eşleşmeyi bulur.
 QaMatch<T>? bestMatch<T>(String rawInput, Iterable<T> items, List<String> Function(T) phrasesOf,
     {double threshold = 0.72}) {
-  final input = TextMatcher.canonical(TextMatcher.normalize(rawInput));
+  final input = TextMatcher.canonical(TextMatcher.dropFillers(TextMatcher.normalize(rawInput)));
   if (input.isEmpty) return null;
   QaMatch<T>? best;
   for (final item in items) {

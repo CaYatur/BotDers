@@ -295,10 +295,31 @@ class _ConversationScreenState extends State<ConversationScreen> {
                 profiles.touch();
               },
             ),
+            if (p.feature('smartListening')) ...[
+              LabeledSlider(
+                label: 'Bir cümlenin en uzun süresi',
+                value: c.maxUtteranceSec.toDouble(),
+                min: 5,
+                max: 30,
+                divisions: 25,
+                format: (v) => '${v.round()} sn',
+                onChanged: (v) {
+                  c.maxUtteranceSec = v.round();
+                  profiles.touch();
+                },
+              ),
+              const Text(
+                'Akıllı dinleme açık: robot konuşmanın başladığı ve bittiği yeri kendisi bulur, aradaki gürültüyü '
+                'atar. Konuşma bu süreyi aşarsa (arkada hiç susmayan bir ses varsa) dinlemeyi bitirip cevap verir.',
+                style: TextStyle(color: Colors.black54, fontSize: 13),
+              ),
+            ],
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              title: const Text('Gürültü bastırma'),
-              subtitle: const Text('Çok gürültülü yerlerde açın. Bazı tabletlerde sesi boğabilir.'),
+              title: const Text('Cihazın gürültü bastırması'),
+              subtitle: const Text(
+                  'Çok gürültülü yerlerde deneyin. Ses tanıma çoğu zaman bu kapalıyken daha iyi çalışır; '
+                  'bazı tabletlerde sesi boğar.'),
               value: c.noiseSuppress,
               onChanged: (v) {
                 c.noiseSuppress = v;
@@ -327,6 +348,22 @@ class _ConversationScreenState extends State<ConversationScreen> {
               'Düşük değer: yanlış duyulan cümleleri de tanır ama bazen yanlış cevap verir. Yüksek değer: daha seçici.',
               style: TextStyle(color: Colors.black54, fontSize: 13),
             ),
+            if (p.feature('didYouMean')) ...[
+              const SizedBox(height: 12),
+              const Text(
+                'Robot soruyu tam çıkaramayınca soru bankasındaki en yakın soruyu sorar; çocuk "evet" derse cevabı verir. '
+                '{soru} yerine o soru gelir.',
+                style: TextStyle(color: Colors.black54, fontSize: 13),
+              ),
+              LinesField(label: '"Bunu mu demek istedin?" cümleleri', lines: c.didYouMeanPhrases, onChanged: (l) {
+                c.didYouMeanPhrases = l;
+                profiles.touch();
+              }),
+              LinesField(label: '"Hayır" denince söylenecekler', lines: c.didYouMeanNoReplies, onChanged: (l) {
+                c.didYouMeanNoReplies = l;
+                profiles.touch();
+              }),
+            ],
           ],
         ),
         SectionCard(title: 'Ses düzeyleri', icon: Icons.volume_up, children: [

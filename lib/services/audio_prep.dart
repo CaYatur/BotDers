@@ -96,4 +96,10 @@ class AudioPrep {
     }
     return y;
   }
+
+  /// Örnekleme hızını değiştirir (doğrusal ara değer; hız testi için yeterli).
+  static Float32List resample(Float32List x, int from, int to) {
+    if (from == to || x.isEmpty) return x;
+    return shiftPitch(x, from / to);
+  }
 }
