@@ -7,7 +7,7 @@ import 'package:bot_ders/services/text_matcher.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 QaItem? ask(BotProfile p, String input) =>
-    bestMatch<QaItem>(input, p.qa.where((q) => q.enabled), (q) => q.questions,
+    bestMatch<QaItem>(input, p.qa.where((q) => q.enabled && q.afterId.isEmpty), (q) => q.questions,
             threshold: p.conversation.matchThreshold)
         ?.item;
 
@@ -32,7 +32,7 @@ void main() {
   });
 
   test('her soru kendi cevabını buluyor', () {
-    for (final item in p.qa.where((q) => q.enabled)) {
+    for (final item in p.qa.where((q) => q.enabled && q.afterId.isEmpty)) {
       for (final q in item.questions) {
         final got = ask(p, q);
         expect(got?.id, item.id, reason: '"$q" → ${got?.questions.first}');

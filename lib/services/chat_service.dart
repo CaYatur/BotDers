@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
+import 'heard_log.dart';
 import 'ollama_service.dart';
 import '../models/bot_profile.dart';
 import '../models/face_config.dart';
@@ -89,6 +90,27 @@ class ChatService extends ChangeNotifier {
 
   DateTime _lastAskRepeat = DateTime.fromMillisecondsSinceEpoch(0);
 
+  /// Son cevaplanan soru-cevap maddesi: "Nasılsın?" → "İyiyim" gibi devam cevapları için.
+  String? _contextQaId;
+  DateTime _contextQaAt = DateTime.fromMillisecondsSinceEpoch(0);
+  static const contextWindow = Duration(seconds: 45);
+
+  /// Devam cevabının geçerli olduğu son madde (süresi geçtiyse null).
+  String? get contextQaId =>
+      _contextQaId != null && DateTime.now().difference(_contextQaAt) < contextWindow ? _contextQaId : null;
+
+  /// Bilmediği bir şey sorulunca önerdiği etkinlik ("Bir bilmece sorayım mı?") ve zamanı.
+  String? _offerKind;
+  DateTime _offerAt = DateTime.fromMillisecondsSinceEpoch(0);
+  static const _offerWindow = Duration(seconds: 25);
+  String? get pendingOffer =>
+      _offerKind != null && DateTime.now().difference(_offerAt) < _offerWindow ? _offerKind : null;
+
+  /// Bu cümle için kayıt zaten yazıldı mı (ad duyulmadı gibi özel durumlar kendileri yazar).
+  bool _loggedThisTurn = false;
+
+  DateTime _lastSpokenWakeHint = DateTime.fromMillisecondsSinceEpoch(0);
+
   // "Bunu mu demek istedin?" diye sorulan ve cevap beklenen soru
   QaItem? _confirmItem;
   String _confirmHeard = '';
@@ -102,7 +124,8 @@ class ChatService extends ChangeNotifier {
   /// "Tekrar et" anlamına gelen sözler (oyun dışında da geçerli).
   static const List<String> repeatPhrases = [
     'tekrar et', 'tekrar eder misin', 'tekrar söyle', 'tekrar söyler misin', 'tekrarla',
-    'ne dedin', 'ne dediniz', 'anlamadım', 'duyamadım', 'bir daha söyle', 'bir daha söyler misin',
+    'ne dedin', 'ne dediniz', 'anlamadım', 'duyamadım', 'duymadım', 'görmedim', 'bir daha söyle',
+    'bir daha söyler misin', 'soruyu tekrar et', 'kaçırdım',
   ];
 
   /// "Bir tane daha" anlamına gelen sözler.
@@ -194,7 +217,12 @@ class ChatService extends ChangeNotifier {
       var nextFromText = fromText;
       for (var guard = 0; guard < 3; guard++) {
         try {
+          lastMatchInfo = '';
           await _process(next, fromText: nextFromText);
+          if (!_loggedThisTurn) {
+            HeardLog.instance.add(next, lastMatchInfo.isEmpty ? 'Cevap verildi' : lastMatchInfo);
+          }
+          _loggedThisTurn = false;
         } catch (e, st) {
           debugPrint('Cümle işlenirken hata: $e\n$st');
           await say('Bir şeyler karıştı, bir daha söyler misin?', emotion: Emotion.confused);
@@ -217,9 +245,17 @@ class ChatService extends ChangeNotifier {
     final wakeGate = _p.feature('wakeWord') && !_robot.inSession && _chatState == ChatState.idle;
     final tooSoon = DateTime.now().difference(_lastAskRepeat) < const Duration(seconds: 8);
     if (_busy || _robot.isSleeping || wakeGate || tooSoon || !_p.feature('askRepeat')) {
+      HeardLog.instance.add('(anlaşılamadı)', _busy
+          ? 'Ses anlaşılamadı (robot meşguldü)'
+          : wakeGate
+              ? 'Ses anlaşılamadı, ad beklendiği için sessiz kalındı'
+              : tooSoon
+                  ? 'Ses anlaşılamadı (az önce tekrar istenmişti)'
+                  : 'Ses anlaşılamadı');
       _voice.resumeAutoListen();
       return;
     }
+    HeardLog.instance.add('(anlaşılamadı)', 'Ses anlaşılamadı, tekrar istendi');
     _busy = true;
     _lastAskRepeat = DateTime.now();
     lastHeard = '(anlaşılamadı)';
@@ -238,29 +274,46 @@ class ChatService extends ChangeNotifier {
 
   /// Soru-cevap listesinde en iyi eşleşmeyi bulur. Botun adı ("İzcan") hem cümleden hem
   /// sorulardan çıkarılarak karşılaştırılır: "İzcan bana şaka yap" ile "bana şaka yap" aynıdır.
-  static QaMatch<QaItem>? findQa(BotProfile p, String input, {bool strict = false}) {
-    final names = [...p.conversation.wakeWords, p.botName];
-    String strip(String t) {
-      final r = TextMatcher.stripWakeWord(t, names);
-      return (r == null || TextMatcher.normalize(r).length < 2) ? t : r;
-    }
+  static QaMatch<QaItem>? findQa(BotProfile p, String input, {bool strict = false, String? contextId}) {
+    String strip(String t) => _stripName(p, t);
     final threshold = strict ? (p.conversation.matchThreshold + 0.1).clamp(0.0, 0.98) : p.conversation.matchThreshold;
-    return bestMatch<QaItem>(strip(input), p.qa.where((q) => q.enabled),
+    final enabled = p.qa.where((q) => q.enabled);
+    final stripped = strip(input);
+    // Önce az önceki cevabın devamı ("Nasılsın?" → "iyiyim", "Şaka ister misin?" → "evet").
+    if (contextId != null) {
+      final follow = enabled.where((q) => q.afterId == contextId);
+      if (follow.isNotEmpty) {
+        // Bağlamda beklenen cevap belli olduğu için daha hoşgörülü: en yakın beklenen cevaba yuvarla.
+        final m = bestMatch<QaItem>(stripped, follow, (q) => [for (final x in q.questions) strip(x)],
+            threshold: math.max(0.5, threshold.toDouble() - 0.15));
+        if (m != null) return m;
+      }
+    }
+    // Devam cevapları yalnızca kendi bağlamında geçerlidir.
+    return bestMatch<QaItem>(stripped, enabled.where((q) => q.afterId.isEmpty),
         (q) => [for (final x in q.questions) strip(x)],
         threshold: threshold.toDouble());
+  }
+
+  /// Robotun adının söylenebileceği hâller (uyandırma kelimeleri + ad).
+  static List<String> wakeNames(BotProfile p) => [...p.conversation.wakeWords, p.botName];
+
+  /// Cümleden robotun adını çıkarır; geriye anlamlı bir şey kalmıyorsa cümleyi olduğu gibi bırakır.
+  static String _stripName(BotProfile p, String t) {
+    final r = TextMatcher.stripWakeWord(t, wakeNames(p), aliases: p.conversation.wakeAliases);
+    final out = (r == null || TextMatcher.normalize(r).length < 2) ? t : r;
+    final extra = p.conversation.heardFixes;
+    return extra.isEmpty ? out : TextMatcher.fixHeard(TextMatcher.normalize(out), extra: extra);
   }
 
   /// Soru-cevap listesinde tam eşleşmeyen ama yakın bir soru arar ("Bunu mu demek istedin?" için).
   /// Eşik, eşleşme hassasiyetinin 0,15 altı (en az 0,5).
   static QaMatch<QaItem>? findNearQa(BotProfile p, String input) {
     if (TextMatcher.tokens(TextMatcher.dropFillers(TextMatcher.normalize(input))).isEmpty) return null;
-    final names = [...p.conversation.wakeWords, p.botName];
-    String strip(String t) {
-      final r = TextMatcher.stripWakeWord(t, names);
-      return (r == null || TextMatcher.normalize(r).length < 2) ? t : r;
-    }
+    String strip(String t) => _stripName(p, t);
     final lower = math.max(0.5, p.conversation.matchThreshold - 0.15);
-    final m = bestMatch<QaItem>(strip(input), p.qa.where((q) => q.enabled && q.questions.isNotEmpty),
+    final m = bestMatch<QaItem>(strip(input),
+        p.qa.where((q) => q.enabled && q.questions.isNotEmpty && q.afterId.isEmpty),
         (q) => [for (final x in q.questions) strip(x)],
         threshold: lower);
     if (m == null || m.score >= p.conversation.matchThreshold) return null;
@@ -270,10 +323,16 @@ class ChatService extends ChangeNotifier {
   static const yesPhrases = [
     'evet', 'evet evet', 'he', 'hee', 'hı hı', 'aynen', 'doğru', 'evet doğru', 'evet onu', 'onu',
     'evet bunu', 'bunu', 'tabii', 'tabii ki', 'tamam', 'öyle', 'evet öyle', 'he onu', 'evet aynen', 'olur',
+    'isterim', 'evet isterim', 'olsun', 'peki', 'hadi', 'tamamdır',
+    // Ses tanımanın "evet / olur / tamam" için ölçülen yanlış yazımları
+    'helet', 'hület', 'pelet', 'püleyt', 'sevet', 'evvet', 'evt', 'ewet',
+    'uydur', 'ola', 'olur olur', 'kamat', 'tamat', 'tamamm',
   ];
   static const noPhrases = [
     'hayır', 'hayır hayır', 'yok', 'yoo', 'değil', 'hayır değil', 'onu değil', 'bunu değil', 'olmaz',
-    'yanlış', 'hiç değil', 'hayır onu değil', 'başka',
+    'yanlış', 'hiç değil', 'hayır onu değil', 'başka', 'istemem', 'istemiyorum', 'hayır istemiyorum',
+    // Ses tanımanın "hayır" için ölçülen yanlış yazımları
+    'hayet', 'taya', 'ay ya', 'tiyet', 'hayırr', 'hayi', 'hayr',
   ];
 
   /// Kısa bir "evet" cevabı mı?
@@ -333,7 +392,19 @@ class ChatService extends ChangeNotifier {
   /// "Tekrar et", "ne dedin" gibi bir istek mi?
   static bool isRepeatRequest(String input, {List<String> extra = const []}) {
     final n = TextMatcher.normalize(input);
-    if (n.isEmpty || TextMatcher.tokens(n).length > 6) return false;
+    if (n.isEmpty || TextMatcher.tokens(n).length > 7) return false;
+    // Anahtar sözler: ses tanıma cümlenin kalanını bozsa da bunlar genelde doğru yazılır.
+    const stems = [
+      'tekrar', 'duymadim', 'duyamadim', 'gormedim', 'goremedim', 'anlamadim', 'anlayamadim',
+      'bir daha soyle', 'bir daha sor', 'bir daha oku', 'ne dedin', 'ne dediniz', 'soru neydi', 'neydi soru',
+      'kacirdim', 'yeniden sor', 'yeniden soyle',
+      // Ses tanımanın "tekrar et / duymadım" için ölçülen yanlış yazımları
+      'dekor et', 'dikor et', 'tekrar ver', 'take care let', 'buymadim', 'buyur madem', 'buy madem',
+      'buyurun adam', 'buyurun adim', 'doymatim', 'doyum atim', 'duymadami', 'duymadan', 'duyamadim',
+      'duymadik', 'duyamadik', 'anlamadik', 'gormedik',
+    ];
+    final padded = ' $n ';
+    if (stems.any((st) => padded.contains(' $st'))) return true;
     return bestMatch<String>(input, [...repeatPhrases, ...extra], (w) => [w], threshold: 0.8) != null;
   }
 
@@ -399,14 +470,18 @@ class ChatService extends ChangeNotifier {
 
     // İsimle uyandırma: oturum açık değilse cümlede botun adı geçmeli.
     if (_p.feature('wakeWord') && !fromText && !_robot.inSession && _chatState == ChatState.idle) {
-      final words = [..._p.conversation.wakeWords, _p.botName];
-      final rest = TextMatcher.stripWakeWord(cleanedText, words);
-      if (rest == null) {
-        lastMatchInfo = 'Ad söylenmedi, cevap verilmedi';
+      final found = TextMatcher.findWakeWord(cleanedText, wakeNames(_p), aliases: _p.conversation.wakeAliases);
+      if (found == null) {
+        lastMatchInfo = 'Ad duyulmadı, cevap verilmedi';
+        HeardLog.instance.add(cleanedText, 'Ad duyulmadı, cevap verilmedi', nameMissing: true);
+        _loggedThisTurn = true;
         notifyListeners();
+        await _showWakeHint();
         _voice.resumeAutoListen();
         return;
       }
+      final rest = found.rest;
+      _robot.clearHint();
       _robot.openSession(_p.conversation.sessionSeconds);
       _robot.markInteraction();
       if (rest.length < 2) {
@@ -457,6 +532,19 @@ class ChatService extends ChangeNotifier {
     }
   }
 
+  /// Ad duyulmayınca: ekranda "önce adımı söyle" yazar (ayarlıysa arada bir sesli de söyler).
+  Future<void> _showWakeHint() async {
+    if (!_p.feature('wakeHint')) return;
+    final text = _profiles.fill(
+        _profiles.pick(_p.conversation.wakeHints, key: 'wakeHints', fallback: 'Benimle konuşmak için önce adımı söyle: {ad}'));
+    _robot.showHint(text, duration: const Duration(seconds: 7));
+    if (_p.conversation.wakeHintSpoken &&
+        DateTime.now().difference(_lastSpokenWakeHint) > const Duration(seconds: 45)) {
+      _lastSpokenWakeHint = DateTime.now();
+      await say(text, emotion: Emotion.listening, fill: false);
+    }
+  }
+
   void _checkSessionTimeout() {
     if (_activeStudent != null && _lastInteractionTime != null) {
       if (DateTime.now().difference(_lastInteractionTime!) > _sessionTimeout) {
@@ -473,12 +561,332 @@ class ChatService extends ChangeNotifier {
     _lastInteractionTime = DateTime.now();
   }
 
+  // ---------- Neler yapabilirim ----------
+
+  /// Açık özelliklere göre robotun yapabildikleri (kısa, çocuğun söyleyebileceği hâlleriyle).
+  List<String> capabilityItems() {
+    final items = <String>[];
+    final qa = _p.feature('qa');
+    if (qa && _p.conversation.jokes.isNotEmpty) items.add('şaka yapabilirim');
+    if (_p.feature('quiz')) {
+      items.add('bilmece sorabilirim');
+      items.add('bilgi yarışması yapabiliriz');
+    }
+    if (_p.feature('guessGame')) items.add('sayı tahmin oyunu oynayabiliriz');
+    if (_p.feature('music') && _p.songs.any(_profiles.songAvailable)) items.add('şarkı söyleyebilirim');
+    if (_p.feature('facts') && _p.conversation.facts.isNotEmpty) items.add('ilginç bilgiler anlatabilirim');
+    if (_p.feature('quiz') && _p.games.includeMath) items.add('matematik sorusu sorabilirim');
+    if (_p.feature('timer')) items.add('sayaç kurabilirim');
+    if (qa) items.add('saati ve günü söyleyebilirim');
+    if (_p.feature('scheduleQueries')) items.add('ders programını söyleyebilirim');
+    return items;
+  }
+
+  /// "a, b ve c" biçiminde; en fazla [max] tane (karışık sırayla, oyunlar önde kalır).
+  String capabilityList({int max = 4}) {
+    final all = capabilityItems();
+    if (all.isEmpty) return 'seninle sohbet edebilirim';
+    final head = all.take(2).toList();
+    final tail = all.skip(2).toList()..shuffle(_rng);
+    final chosen = [...head, ...tail].take(max).toList()..shuffle(_rng);
+    if (chosen.length == 1) return chosen.first;
+    return '${chosen.sublist(0, chosen.length - 1).join(', ')} ve ${chosen.last}';
+  }
+
+  /// "Neler yapabilirsin?", "ne işe yararsın", "seninle ne yapabiliriz" gibi sorular
+  /// soru-cevap listesinde yoksa da yapabildiklerini açık özelliklerden sayar.
+  static bool isCapabilitiesQuestion(String input) {
+    final n = ' ${TextMatcher.normalize(input)} ';
+    return RegExp(r' (ne|neler) (yapabil|yaparsin|yapalim|biliyorsun|biliyon)').hasMatch(n) ||
+        RegExp(r' ne ise yar').hasMatch(n) ||
+        RegExp(r' (seninle|beraber|birlikte) ne (yap|oyna)').hasMatch(n) ||
+        RegExp(r' neler var ').hasMatch(n);
+  }
+
+  Future<bool> _tryCapabilitiesQuestion(String original) async {
+    if (!isCapabilitiesQuestion(original)) return false;
+    if (capabilityItems().isEmpty) return false;
+    lastMatchInfo = 'Neler yapabilirim';
+    _menuKinds = availableOfferKinds();
+    _menuAt = DateTime.now();
+    _robot.openSession(math.max(_p.conversation.sessionSeconds, 20));
+    await say(capabilitiesText(), emotion: Emotion.happy);
+    return true;
+  }
+
+  /// "Neler yapabilirsin?" cevabı.
+  String capabilitiesText({String? intro}) {
+    final template = (intro != null && intro.contains('{liste}'))
+        ? intro
+        : _profiles.pick(_p.conversation.capabilityIntros,
+            key: 'capabilityIntros', fallback: 'Neler mi yapabilirim? {liste}. Hangisini istersin?');
+    return fillList(template, capabilityList());
+  }
+
+  /// {liste} yer tutucusunu doldurur; cümle başına gelirse ilk harfi büyütür.
+  static String fillList(String template, String list) {
+    final i = template.indexOf('{liste}');
+    if (i < 0) return template;
+    final before = template.substring(0, i).trimRight();
+    final atStart = before.isEmpty || RegExp(r'[.!?:]$').hasMatch(before);
+    final l = atStart && list.isNotEmpty ? TextMatcher.trUpperFirst(list) : list;
+    return template.replaceAll('{liste}', l);
+  }
+
+  // ---------- Bilmediğinde konu önerme ----------
+
+  static const offerKinds = ['şaka', 'bilmece', 'yarışma', 'tahmin', 'bilgi', 'şarkı', 'matematik'];
+
+  /// Şu an önerilebilecek etkinlik türleri (açık özelliklere göre).
+  Set<String> availableOfferKinds() {
+    final k = <String>{};
+    if (_p.feature('qa') && _p.conversation.jokes.isNotEmpty) k.add('şaka');
+    if (_p.feature('quiz')) {
+      if (_p.quiz.any((q) => q.enabled && TextMatcher.normalize(q.category) == 'bilmece')) k.add('bilmece');
+      if (_p.quiz.any((q) => q.enabled) || _p.games.includeMath) k.add('yarışma');
+      if (_p.games.includeMath) k.add('matematik');
+    }
+    if (_p.feature('guessGame')) k.add('tahmin');
+    if (_p.feature('facts') && _p.conversation.facts.isNotEmpty) k.add('bilgi');
+    if (_p.feature('music') && _p.songs.any(_profiles.songAvailable)) k.add('şarkı');
+    return k;
+  }
+
+  /// "tür: cümle" satırını ayırır; tür tanınmıyorsa null.
+  static (String, String)? parseOffer(String line) {
+    final i = line.indexOf(':');
+    if (i <= 0) return null;
+    final kind = TextMatcher.trLower(line.substring(0, i).trim());
+    final text = line.substring(i + 1).trim();
+    if (text.isEmpty) return null;
+    for (final k in offerKinds) {
+      if (TextMatcher.normalize(kind) == TextMatcher.normalize(k)) return (k, text);
+    }
+    return null;
+  }
+
+  /// Rastgele, açık bir etkinliği önerir (son önerileni tekrar etmez). Önerdiyse true.
+  Future<bool> _offerTopic() async {
+    final avail = availableOfferKinds();
+    final offers = <(String, String)>[];
+    for (final l in _p.conversation.topicOffers) {
+      final o = parseOffer(l);
+      if (o != null && avail.contains(o.$1)) offers.add(o);
+    }
+    if (offers.isEmpty) return false;
+    // Önce türü seç (aynı tür üst üste gelmesin), sonra o türün cümlesini.
+    final kinds = offers.map((o) => o.$1).toSet().toList();
+    final kind = _profiles.pick(kinds, key: 'offerKind');
+    final line = _profiles.pick([for (final o in offers) if (o.$1 == kind) o.$2], key: 'offer:$kind');
+    final intro = _profiles.pick(_p.conversation.unknownIntros, key: 'unknownIntros');
+    _offerKind = kind;
+    _offerAt = DateTime.now();
+    lastMatchInfo = 'Eşleşme yok, $kind önerildi';
+    _robot.openSession(math.max(_p.conversation.sessionSeconds, 20));
+    await say(intro.isEmpty ? line : '$intro $line', emotion: Emotion.thinking);
+    return true;
+  }
+
+  // ---------- "Hangi oyunları oynayabilirsin?" gibi sorular ----------
+
+  /// Az önce sayılan seçenekler ("Bilmece mi, sayı tahmini mi?"); çocuk birinin adını söylerse başlar.
+  Set<String> _menuKinds = {};
+  DateTime _menuAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// Her etkinlik türünün cümlede aranacak kökleri (normalize edilmiş).
+  static const Map<String, List<String>> kindStems = {
+    'şaka': ['saka', 'fikra', 'komik'],
+    'bilmece': ['bilmece'],
+    'yarışma': ['yarisma', 'bilgi yarismasi'],
+    'tahmin': ['tahmin', 'sayi tahmin', 'sayi oyunu'],
+    'bilgi': ['bilgi', 'ilginc'],
+    'şarkı': ['sarki', 'muzik', 'sarkilar'],
+    'matematik': ['matematik', 'hesap', 'toplama', 'cikarma'],
+  };
+
+  static const Map<String, String> kindNames = {
+    'şaka': 'şaka',
+    'bilmece': 'bilmece',
+    'yarışma': 'bilgi yarışması',
+    'tahmin': 'sayı tahmin oyunu',
+    'bilgi': 'ilginç bilgiler',
+    'şarkı': 'şarkı',
+    'matematik': 'matematik soruları',
+  };
+
+  /// Cümlede geçen etkinlik türleri.
+  static Set<String> kindsIn(String input) {
+    final n = ' ${TextMatcher.normalize(input)} ';
+    final out = <String>{};
+    kindStems.forEach((k, stems) {
+      for (final st in stems) {
+        if (n.contains(' $st')) {
+          out.add(k);
+          break;
+        }
+      }
+    });
+    // "bilgi yarışması" yalnızca yarışmadır
+    if (out.contains('yarışma') && n.contains('bilgi yarismasi')) out.remove('bilgi');
+    return out;
+  }
+
+  /// Soru mu soruluyor ("hangi oyunlar", "neler biliyorsun", "ne tür şakaların var")?
+  static bool isListQuestion(String input) {
+    final n = ' ${TextMatcher.normalize(input)} ';
+    const q = [' hangi', ' neler', ' ne tur', ' ne cesit', ' kac tane', ' ne var', ' nelerdir', ' hangileri', ' ne oyun', ' ne gibi'];
+    return q.any(n.contains);
+  }
+
+  /// "Hangi oyunları oynayabilirsin?" → oyunları sayar ve hangisini istediğini sorar; başlatmaz.
+  Future<bool> _tryListQuestion(String original) async {
+    if (!isListQuestion(original)) return false;
+    final n = ' ${TextMatcher.normalize(original)} ';
+    final avail = availableOfferKinds();
+    final asked = kindsIn(original);
+    final aboutGames = n.contains(' oyun');
+    Set<String> kinds;
+    if (aboutGames) {
+      kinds = avail.intersection({'bilmece', 'yarışma', 'tahmin', 'matematik'});
+    } else if (asked.isNotEmpty) {
+      kinds = avail.intersection(asked);
+    } else {
+      return false; // "neler yapabilirsin" soru-cevaptan cevaplanır
+    }
+    lastMatchInfo = 'Liste sorusu: ${kinds.join(', ')}';
+    if (kinds.isEmpty) {
+      await say(aboutGames
+          ? 'Şu an oyunlarım kapalı ama seninle sohbet edebilirim!'
+          : 'Onu şu an yapamıyorum ama bana "neler yapabilirsin" diye sorabilirsin!', emotion: Emotion.thinking);
+      return true;
+    }
+    if (kinds.length == 1 && !aboutGames) {
+      final k = kinds.first;
+      String text;
+      if (k == 'şarkı') {
+        final names = _p.songs.where(_profiles.songAvailable).map((s) => s.name).take(4).toList();
+        text = names.length <= 1
+            ? 'Bir şarkım var${names.isEmpty ? '' : ': ${names.first}'}. Söyleyeyim mi?'
+            : 'Şu şarkıları biliyorum: ${_joinTr(names)}. Hangisini söyleyeyim?';
+        if (names.length > 1) {
+          _menuKinds = {'şarkı'};
+          _menuAt = DateTime.now();
+        }
+      } else {
+        text = '${TextMatcher.trUpperFirst(kindNames[k]!)} çok severim, bir sürü biliyorum! Başlayalım mı?';
+      }
+      _offerKind = k;
+      _offerAt = DateTime.now();
+      _robot.openSession(math.max(_p.conversation.sessionSeconds, 20));
+      await say(text, emotion: Emotion.happy);
+      return true;
+    }
+    final names = [for (final k in kinds) kindNames[k]!];
+    _menuKinds = kinds;
+    _menuAt = DateTime.now();
+    _robot.openSession(math.max(_p.conversation.sessionSeconds, 20));
+    await say(
+        _profiles.pick([
+          'Şunları oynayabiliriz: ${_joinTr(names)}. Hangisini istersin?',
+          '${TextMatcher.trUpperFirst(_joinTr(names))} var! Sen hangisini seçersin?',
+        ], key: 'listGames'),
+        emotion: Emotion.happy);
+    return true;
+  }
+
+  static String _joinTr(List<String> items) => items.length <= 1
+      ? items.join()
+      : '${items.sublist(0, items.length - 1).join(', ')} ve ${items.last}';
+
+  /// Az önce seçenek sayıldıysa ve çocuk birini söylediyse başlatır.
+  Future<bool> _handleMenuChoice(String original) async {
+    if (_menuKinds.isEmpty || DateTime.now().difference(_menuAt) > const Duration(seconds: 40)) return false;
+    final menu = _menuKinds;
+    if (menu.length == 1 && menu.first == 'şarkı') {
+      // Şarkı adı söylendiyse o çalsın (şarkı isteği kendi bakar).
+      _menuKinds = {};
+      return false;
+    }
+    final chosen = kindsIn(original).intersection(menu);
+    if (chosen.isEmpty) return false;
+    _menuKinds = {};
+    lastMatchInfo = 'Seçim: ${chosen.first}';
+    await runOffer(chosen.first);
+    return true;
+  }
+
+  /// Önerinin cevabı: "evet" → başlat, "hayır" → kibarca kapat. İşlediyse true.
+  Future<bool> _handleOfferAnswer(String original) async {
+    final kind = pendingOffer;
+    _offerKind = null;
+    if (kind == null) return false;
+    // Başka bir şey istendiyse ("şarkı söyle") öneriyi bırak, o istek işlensin.
+    final other = kindsIn(original)..remove(kind);
+    if (other.isNotEmpty) return false;
+    if (isYes(original) ||
+        kindsIn(original).contains(kind) ||
+        _matchesAny(original, const ['isterim', 'olur', 'hadi', 'hadi bakalım', 'sor', 'anlat', 'söyle', 'oynayalım', 'başla'])) {
+      lastMatchInfo = 'Öneri kabul edildi: $kind';
+      await runOffer(kind);
+      return true;
+    }
+    if (isNo(original) || _matchesAny(original, const ['istemiyorum', 'sonra', 'şimdi değil'])) {
+      lastMatchInfo = 'Öneri istenmedi';
+      await say(_profiles.pick(const [
+        'Tamam! Başka bir şey sormak istersen buradayım.',
+        'Peki, sen ne yapmak istersin?',
+        'Olur, o zaman sen bana bir şey sor!',
+      ], key: 'offerNo'), emotion: Emotion.happy);
+      return true;
+    }
+    return false;
+  }
+
+  /// Önerilen etkinliği başlatır.
+  Future<void> runOffer(String kind) async {
+    switch (kind) {
+      case 'şaka':
+        _rememberRepeatable('şaka', () => runOffer('şaka'));
+        await say(_profiles.pick(_p.conversation.jokes, key: 'jokes', fallback: 'Şu an aklıma şaka gelmedi!'),
+            emotion: Emotion.laughing);
+        return;
+      case 'bilmece':
+        _rememberRepeatable('bilmece', () => runOffer('bilmece'));
+        await startQuiz(category: 'Bilmece', count: 1);
+        return;
+      case 'yarışma':
+        await startQuiz();
+        return;
+      case 'matematik':
+        await startQuiz(mathOnly: true);
+        return;
+      case 'tahmin':
+        await startGuessGame();
+        return;
+      case 'bilgi':
+        _rememberRepeatable('bilgi', () => runOffer('bilgi'));
+        await tellFact();
+        return;
+      case 'şarkı':
+        final song = _music.defaultSong();
+        if (song != null && _profiles.songAvailable(song)) {
+          _lastBotMessage = '♪ ${song.name} ♪';
+          _robot.setEmotion(Emotion.music);
+          notifyListeners();
+          await _music.play(song);
+        } else {
+          await say('Şarkım henüz yüklenmedi ama sana bir şaka anlatabilirim!', emotion: Emotion.sad);
+        }
+        return;
+    }
+  }
+
   // ---------- Soru-cevap ----------
 
   /// Soru-cevap listesinde eşleşme arar; bulursa cevap verip true döner.
   Future<bool> _tryQa(String input, {bool strict = false}) async {
     if (!_p.feature('qa')) return false;
-    final match = findQa(_p, input, strict: strict);
+    final match = findQa(_p, input, strict: strict, contextId: contextQaId);
     if (match == null) return false;
     lastMatchInfo = '"${match.matchedPhrase}" (%${(match.score * 100).round()})';
     stats?.logAnswered(match.item.id);
@@ -493,12 +901,25 @@ class ChatService extends ChangeNotifier {
       _rememberRepeatable(item.questions.isNotEmpty ? item.questions.first : item.action, () => runQaItem(item));
     }
     final emotion = emotionFromName(item.emotion, Emotion.happy);
-    final picked = item.answers.isNotEmpty ? _profiles.pick(item.answers) : '';
+    final picked = item.answers.isNotEmpty ? _profiles.pick(item.answers, key: 'qa:${item.id}') : '';
     String? answer = picked.isEmpty ? null : picked;
+    // Bu cevabın devamı gelebilir ("Sen nasılsın?" diye sorduysa "iyiyim" beklenir).
+    _contextQaId = item.id;
+    _contextQaAt = DateTime.now();
+    if (_p.qa.any((q) => q.enabled && q.afterId == item.id)) {
+      // Çocuk cevap verirken adı yeniden söylemek zorunda kalmasın.
+      _robot.openSession(math.max(_p.conversation.sessionSeconds, 20));
+    }
 
     switch (item.action) {
+      case 'capabilities':
+        answer = capabilitiesText(intro: answer);
+        _menuKinds = availableOfferKinds();
+        _menuAt = DateTime.now();
+        _robot.openSession(math.max(_p.conversation.sessionSeconds, 20));
+        break;
       case 'joke':
-        answer = _profiles.pick(_p.conversation.jokes, fallback: answer ?? 'Şu an aklıma şaka gelmedi!');
+        answer = _profiles.pick(_p.conversation.jokes, key: 'jokes', fallback: answer ?? 'Şu an aklıma şaka gelmedi!');
         break;
       case 'tellTime':
         answer ??= 'Saat {saat}.';
@@ -626,6 +1047,9 @@ class ChatService extends ChangeNotifier {
 
   Future<void> _handleIdleState(String normalized, String original) async {
     _chatState = ChatState.idle;
+    // Az önce bir etkinlik önerildiyse: "evet" başlatır, "hayır" kibarca kapatır.
+    if (await _handleOfferAnswer(original)) return;
+    if (await _handleMenuChoice(original)) return;
 
     // Konuşmanın devamı: "tekrar et", "bir tane daha"
     if (_lastSpoken.isNotEmpty && _isRepeatRequest(original)) {
@@ -669,9 +1093,12 @@ class ChatService extends ChangeNotifier {
     lastMatchInfo = 'Eşleşme yok';
     stats?.logUnknown(original);
     if (_p.feature('fallbackReply')) {
-      // Her duyulan cümle bir cevap alır; liste boşsa da varsayılan cümle söylenir.
-      await say(_profiles.pick(_p.conversation.fallbacks, fallback: 'Bunu tam anlayamadım. Bir daha, başka sözlerle söyler misin?'),
-          emotion: Emotion.confused);
+      // Bilmediği bir şeyde "anlayamadım, tekrar söyle" demek yerine rastgele bir etkinlik önerir.
+      // ("Tekrar söyler misin?" yalnızca ses gerçekten anlaşılmadığında söylenir.)
+      if (await _offerTopic()) return;
+      await say(_profiles.pick(_p.conversation.fallbacks, key: 'fallbacks',
+              fallback: 'Bunu bilmiyorum ama bana "neler yapabilirsin" diye sorabilirsin!'),
+          emotion: Emotion.thinking);
     } else {
       notifyListeners();
       _voice.resumeAutoListen();
@@ -680,11 +1107,14 @@ class ChatService extends ChangeNotifier {
 
   /// Bütün niyetleri sırayla dener; biri cevap verdiyse true.
   Future<bool> _tryAllIntents(String normalized, String original) async {
+    // "Hangi oyunları oynayabilirsin?" bir sorudur: oyunu başlatma, seçenekleri say.
+    if (await _tryListQuestion(original)) return true;
     if (await _tryGuessStart(original)) return true;
     if (await _tryQuizStart(original)) return true;
     if (await _tryTimerRequest(original)) return true;
     if (await _tryQa(original)) return true;
     if (await _trySongRequest(original)) return true;
+    if (await _tryCapabilitiesQuestion(original)) return true;
     if (_p.feature('scheduleQueries') && await _handleScheduleQueries(normalized, original)) return true;
     return false;
   }
@@ -1153,6 +1583,7 @@ class ChatService extends ChangeNotifier {
   }
 
   Future<void> _askCurrent({bool repeat = false}) async {
+    _clearAnswerConfirm();
     if (!repeat) _quizTries = 0;
     _questionRepeated = repeat;
     _quizLastActivity = DateTime.now();
@@ -1166,15 +1597,64 @@ class ChatService extends ChangeNotifier {
     _quizLastActivity = DateTime.now(); // süre, soru söylendikten sonra başlasın
   }
 
-  bool _isCorrect(_QuizRound r, String input) {
-    if (r.number != null) return TextMatcher.parseNumber(input) == r.number;
+  /// Sayı ya da cevap "emin olmadan" duyulduğunda sorulan "X mi dedin?" için bekleyen değer.
+  /// Evet derse bu değer cevap sayılır, hayır derse hak düşmeden yeniden istenir.
+  int? _confirmNumber;
+  String? _confirmAnswer;
+
+  void _clearAnswerConfirm() {
+    _confirmNumber = null;
+    _confirmAnswer = null;
+  }
+
+  /// Sorunun beklediği sayı: sayı sorusu ya da cevabı sayı olan soru.
+  int? _expectedNumber(_QuizRound r) {
+    if (r.number != null) return r.number;
+    for (final a in r.answers) {
+      final n = int.tryParse(TextMatcher.normalize(a));
+      if (n != null) return n;
+    }
+    return null;
+  }
+
+  /// Cevabı değerlendirir. Ses tanıma hatalarını hesaba katar: duyulan, beklenen cevaba
+  /// çok yakınsa doğru sayılır; biraz yakınsa [ask] ile "X mi dedin?" diye sorulur.
+  ({bool correct, String? ask, int? heard}) _checkAnswer(_QuizRound r, String input) {
+    final expNum = _expectedNumber(r);
+    if (expNum != null) {
+      final loose = TextMatcher.parseNumberLoose(input);
+      if (loose == null) {
+        // Sayı cevabı olan ama metin cevapları da kabul eden sorular ("üç" / "3")
+        if (r.number == null && _textCorrect(r, input)) return (correct: true, ask: null, heard: null);
+        return (correct: false, ask: null, heard: null);
+      }
+      if (!loose.sure) return (correct: false, ask: '${loose.value} mi dedin?', heard: loose.value);
+      return (correct: loose.value == expNum, ask: null, heard: loose.value);
+    }
+    if (_textCorrect(r, input)) return (correct: true, ask: null, heard: null);
+    // Yakın ama emin değil: hangi cevaba benziyorsa onu sor.
+    String? near;
+    var best = 0.0;
+    for (final a in r.answers) {
+      final sc = TextMatcher.answerScore(input, a);
+      if (sc > best) {
+        best = sc;
+        near = a;
+      }
+    }
+    if (near != null && best >= 0.62) {
+      return (correct: false, ask: '"${near.trim()}" mi dedin?', heard: null);
+    }
+    return (correct: false, ask: null, heard: null);
+  }
+
+  bool _textCorrect(_QuizRound r, String input) {
     final norm = TextMatcher.normalize(input);
     for (final a in r.answers) {
       final an = TextMatcher.normalize(a);
       if (an.isEmpty) continue;
       if (' $norm '.contains(' $an ')) return true;
-      final num = int.tryParse(an);
-      if (num != null && TextMatcher.parseNumber(input) == num) return true;
+      if (TextMatcher.answerScore(input, a) >= 0.78) return true;
     }
     return bestMatch<String>(input, r.answers, (a) => [a], threshold: 0.7) != null;
   }
@@ -1194,27 +1674,58 @@ class ChatService extends ChangeNotifier {
       await _endQuiz(early: true);
       return;
     }
-    // "Tekrar et", "soru neydi": soruyu yeniden sor, deneme hakkından düşme.
-    // (Sayı cevabı olan sorularda sayı söylendiyse cevap kabul edilir.)
-    if (!(r.number != null && TextMatcher.parseNumber(input) != null) &&
-        !_isCorrect(r, input) &&
+    // "X mi dedin?" sorusuna gelen cevap
+    var check = _checkAnswer(r, input);
+    if (_confirmNumber != null || _confirmAnswer != null) {
+      final cn = _confirmNumber, ca = _confirmAnswer;
+      _clearAnswerConfirm();
+      if (isYes(input)) {
+        final ok = cn != null ? cn == _expectedNumber(r) : true;
+        check = (correct: ok, ask: null, heard: cn);
+        lastMatchInfo = 'Oyun: onaylandı (${cn ?? ca})';
+      } else if (isNo(input)) {
+        lastMatchInfo = 'Oyun: yanlış duymuşum, yeniden istendi';
+        await say(_profiles.pick(const ['Peki, yanlış duymuşum. Cevabın neydi?', 'Tamam, bir daha söyler misin?'],
+            key: 'confirmNo'), emotion: Emotion.listening);
+        return;
+      }
+    }
+    // "Tekrar et", "soru neydi", "duymadım": soruyu yeniden sor, deneme hakkından düşme.
+    if (check.heard == null && !check.correct && check.ask == null &&
         _isRepeatRequest(input, extra: g.repeatWords)) {
       await _askCurrent(repeat: true);
       return;
     }
-    if (_isCorrect(r, input)) {
+    if (check.ask != null) {
+      // Ses tanıma emin değil: cevabı tahmin etmek yerine sor, hakkından düşme.
+      _confirmNumber = check.ask!.startsWith('"') ? null : check.heard;
+      if (_confirmNumber == null) _confirmAnswer = check.ask;
+      lastMatchInfo = 'Oyun: emin olunamadı, "${check.ask}" diye soruldu';
+      await say(check.ask!, emotion: Emotion.thinking);
+      return;
+    }
+    final echo = check.heard == null ? '' : 'Sen ${check.heard} dedin. ';
+    if (check.correct) {
       _quizCorrect++;
       stats?.event('quizCorrect');
       final extra = r.explanation.isNotEmpty ? ' ${r.explanation}' : '';
-      await say('${_profiles.pick(g.correctReplies, fallback: 'Doğru!')}$extra', emotion: Emotion.laughing);
+      await say('${_profiles.pick(g.correctReplies, key: 'correct', fallback: 'Doğru!')}$extra', emotion: Emotion.laughing);
     } else if (_matchesAny(input, g.passWords)) {
       await say('Cevap: ${r.answers.first}.', emotion: Emotion.wink);
+    } else if (_expectedNumber(r) != null && check.heard == null) {
+      // Sayı sorusunda sayı duyulamadı: hakkından düşme, yeniden iste.
+      lastMatchInfo = 'Oyun: sayı duyulamadı, yeniden istendi';
+      await say(_profiles.pick(const ['Sayıyı tam duyamadım, bir daha söyler misin?', 'Kaç dedin? Bir daha söyler misin?'],
+          key: 'quizNoNumber'), emotion: Emotion.listening);
+      return;
     } else if (_quizTries == 0) {
       _quizTries++;
-      await say('${_profiles.pick(g.wrongReplies, fallback: 'Olmadı.')} Bir daha dene!', emotion: Emotion.confused);
+      await say('$echo${_profiles.pick(g.wrongReplies, key: 'wrong', fallback: 'Olmadı.')} Bir daha dene!',
+          emotion: Emotion.confused);
       return;
     } else {
-      await say('${_profiles.pick(g.wrongReplies, fallback: 'Olmadı.')} Doğru cevap: ${r.answers.first}.', emotion: Emotion.sad);
+      await say('$echo${_profiles.pick(g.wrongReplies, key: 'wrong', fallback: 'Olmadı.')} Doğru cevap: ${r.answers.first}.',
+          emotion: Emotion.sad);
     }
     _quizIndex++;
     if (_quizIndex >= _quizRounds.length) {
@@ -1225,6 +1736,7 @@ class ChatService extends ChangeNotifier {
   }
 
   Future<void> _endQuiz({bool early = false}) async {
+    _clearAnswerConfirm();
     final total = early ? _quizIndex : _quizRounds.length;
     _chatState = ChatState.idle;
     _robot.gameBadge = '';
@@ -1285,6 +1797,7 @@ class ChatService extends ChangeNotifier {
   }
 
   Future<void> _exitGameForInactivity() async {
+    _clearAnswerConfirm();
     if (!inGame) return;
     final wasGuess = _chatState == ChatState.guess;
     final target = _guessTarget;
@@ -1331,6 +1844,7 @@ class ChatService extends ChangeNotifier {
     final max = _p.games.guessMax;
     _guessTarget = 1 + _rng.nextInt(max);
     _guessTries = 0;
+    _clearAnswerConfirm();
     _quizLastActivity = DateTime.now();
     _questionRepeated = false;
     _chatState = ChatState.guess;
@@ -1357,15 +1871,40 @@ class ChatService extends ChangeNotifier {
       await say('Tuttuğum sayı $target idi. Bir dahaki sefere!', emotion: Emotion.wink);
       return;
     }
-    final n = TextMatcher.parseNumber(input);
+    int? n;
+    if (_confirmNumber != null) {
+      final cn = _confirmNumber;
+      _clearAnswerConfirm();
+      if (isYes(input)) {
+        n = cn;
+      } else if (isNo(input)) {
+        lastMatchInfo = 'Sayı tahmini: yanlış duymuşum';
+        await say(_profiles.pick(const ['Peki, yanlış duymuşum. Kaç dedin?', 'Tamam, sayını bir daha söyler misin?'],
+            key: 'confirmNo'), emotion: Emotion.listening);
+        return;
+      }
+    }
+    if (n == null) {
+      final loose = TextMatcher.parseNumberLoose(input, min: 1, max: g.guessMax);
+      if (loose != null && !loose.sure) {
+        // Emin değil: tahmin hakkı yemeden sor.
+        _confirmNumber = loose.value;
+        lastMatchInfo = 'Sayı tahmini: emin olunamadı, "${loose.value} mi?" diye soruldu';
+        await say('${loose.value} mi dedin?', emotion: Emotion.thinking);
+        return;
+      }
+      n = loose?.value;
+    }
     if (n == null && _isRepeatRequest(input, extra: g.repeatWords)) {
       await _repeatGuessPrompt();
       return;
     }
     if (n == null) {
-      await say('Bir sayı söyler misin? 1 ile ${g.guessMax} arasında.', emotion: Emotion.confused);
+      lastMatchInfo = 'Sayı tahmini: sayı duyulamadı';
+      await say('Sayıyı tam duyamadım. 1 ile ${g.guessMax} arasında bir sayı söyler misin?', emotion: Emotion.listening);
       return;
     }
+    lastMatchInfo = 'Sayı tahmini: $n';
     _guessTries++;
     if (n == target) {
       _endGuess();
@@ -1376,15 +1915,16 @@ class ChatService extends ChangeNotifier {
     }
     if (_guessTries >= 10) {
       _endGuess();
-      await say('Çok yaklaştın ama hakkın bitti. Tuttuğum sayı $target idi.', emotion: Emotion.wink);
+      await say('Sen $n dedin. Hakkın bitti ama çok güzel oynadın! Tuttuğum sayı $target idi.', emotion: Emotion.wink);
       return;
     }
     final hint = n < target ? 'Daha büyük bir sayı söyle.' : 'Daha küçük bir sayı söyle.';
     final close = (n - target).abs() <= (g.guessMax / 10).ceil() ? ' Çok yaklaştın!' : '';
-    await say('$hint$close', emotion: Emotion.thinking);
+    await say('Sen $n dedin. $hint$close', emotion: Emotion.thinking);
   }
 
   void _endGuess() {
+    _clearAnswerConfirm();
     _guessTarget = null;
     _chatState = ChatState.idle;
     _robot.gameBadge = '';

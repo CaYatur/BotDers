@@ -120,11 +120,25 @@ class ProfileService extends ChangeNotifier {
   /// Listeden rastgele bir cümle seçer. Kapalı bir özellikten bahseden cümleler
   /// (ör. ders programı soruları kapalıyken "adını söyle, ders programını söyleyeyim")
   /// ayıklanır ya da o kısmı çıkarılarak kullanılır.
-  String pick(List<String> options, {String fallback = ''}) {
+  /// Listeden rastgele bir cümle seçer; aynı listeden son seçilenleri tekrar etmez
+  /// (çocuk aynı soruyu sorunca hep aynı cevabı duymasın).
+  String pick(List<String> options, {String fallback = '', String? key}) {
     final usable = options.map((o) => FeatureText.clean(o, feature)).whereType<String>().toList();
     if (usable.isEmpty) return fallback;
-    return usable[_random.nextInt(usable.length)];
+    if (usable.length == 1) return usable.first;
+    final k = key ?? usable.join('\u0001').hashCode.toString();
+    final recent = _recentPicks.putIfAbsent(k, () => <String>[]);
+    final avoid = recent.length > usable.length - 1 ? recent.sublist(recent.length - (usable.length - 1)) : recent;
+    var pool = usable.where((u) => !avoid.contains(u)).toList();
+    if (pool.isEmpty) pool = usable;
+    final choice = pool[_random.nextInt(pool.length)];
+    recent.add(choice);
+    if (recent.length > 3) recent.removeAt(0);
+    if (_recentPicks.length > 300) _recentPicks.remove(_recentPicks.keys.first);
+    return choice;
   }
+
+  final Map<String, List<String>> _recentPicks = {};
 
   static const _dayNames = ['Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma', 'Cumartesi', 'Pazar'];
   static const _monthNames = [

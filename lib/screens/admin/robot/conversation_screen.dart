@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../../services/heard_log.dart';
 import '../../../services/profile_service.dart';
 import '../../../services/voice_service.dart';
 import '../../../services/storage_service.dart';
@@ -17,6 +18,9 @@ class ConversationScreen extends StatefulWidget {
 class _ConversationScreenState extends State<ConversationScreen> {
   late final TextEditingController _name;
 
+  /// "Bunu ad olarak say" ile yanlış yazım eklenince yanlış yazımlar alanı yenilensin.
+  int _aliasRev = 0;
+
   @override
   void initState() {
     super.initState();
@@ -27,6 +31,72 @@ class _ConversationScreenState extends State<ConversationScreen> {
   void dispose() {
     _name.dispose();
     super.dispose();
+  }
+
+  /// Son duyulanlar: neyi duydu, ne yaptı, neden cevap vermedi.
+  Widget _heardSection(ProfileService profiles) {
+    return ListenableBuilder(
+      listenable: HeardLog.instance,
+      builder: (context, _) {
+        final entries = HeardLog.instance.entries;
+        final c = profiles.profile.conversation;
+        String two(int v) => v.toString().padLeft(2, '0');
+        return SectionCard(
+          title: 'Son duyulanlar',
+          subtitle: 'Robotun son duyduğu cümleler ve her birine ne yaptığı. "Neden cevap vermedi?" sorusunun cevabı burada. '
+              'Adı yanlış duyduğu bir cümlede "Bunu ad olarak say"a basarsanız o yazım bir daha ad sayılır.',
+          icon: Icons.history,
+          children: [
+            if (entries.isEmpty)
+              const Text('Henüz bir şey duyulmadı.', style: TextStyle(color: Colors.black54))
+            else
+              for (final e in entries.take(25))
+                ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: Text('${two(e.at.hour)}:${two(e.at.minute)}:${two(e.at.second)}',
+                      style: const TextStyle(fontFeatures: [], color: Colors.black54)),
+                  title: Text('"${e.text}"'),
+                  subtitle: Text(e.outcome),
+                  trailing: e.nameMissing && _firstWords(e.text).isNotEmpty
+                      ? TextButton(
+                          onPressed: () {
+                            final alias = _firstWords(e.text);
+                            if (!c.wakeAliases.any((a) => a.toLowerCase() == alias.toLowerCase())) {
+                              c.wakeAliases = [...c.wakeAliases, alias];
+                              profiles.touch();
+                            }
+                            setState(() => _aliasRev++);
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text('"$alias" artık ad sayılacak (cümlenin başında).')),
+                            );
+                          },
+                          child: Text('"${_firstWords(e.text)}" ad olsun'),
+                        )
+                      : null,
+                ),
+            if (entries.isNotEmpty)
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton.icon(
+                  onPressed: HeardLog.instance.clear,
+                  icon: const Icon(Icons.delete_sweep),
+                  label: const Text('Temizle'),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+
+  /// Cümlenin ilk bir-iki kelimesi (ad yerine geçen yanlış yazım genelde baştadır).
+  static String _firstWords(String text) {
+    final w = text.replaceAll(RegExp(r'[.,!?;:]'), ' ').trim().split(RegExp(r'\s+')).where((x) => x.isNotEmpty).toList();
+    if (w.isEmpty) return '';
+    // "Bu can nasılsın" → "bu can"; "Tezcan nasılsın" → "tezcan"
+    if (w.length >= 2 && w[0].length <= 3 && w[1].length <= 4) return '${w[0]} ${w[1]}';
+    return w[0];
   }
 
   @override
@@ -64,16 +134,50 @@ class _ConversationScreenState extends State<ConversationScreen> {
           ],
         ),
         SectionCard(
-          title: 'Anlamadığında',
-          subtitle: '"Anlamayınca cevap ver" özelliği açıksa, eşleşme bulamayınca bunlardan birini söyler.',
+          title: 'Bilmediği bir şey sorulunca',
+          subtitle: '"Anlamayınca cevap ver" açıksa robot "anlamadım" demez; bilmediğini söyleyip rastgele bir etkinlik önerir '
+              '("Sana bir bilmece sorayım mı?"). "Evet" denirse başlatır. Yalnızca açık özellikler önerilir, aynı öneri üst üste gelmez.',
           icon: Icons.help_outline,
           children: [
-            LinesField(label: 'Anlamadım cevapları', lines: c.fallbacks, onChanged: (l) {
-              c.fallbacks = l;
+            LinesField(label: 'Giriş cümleleri', lines: c.unknownIntros, minLines: 2, onChanged: (l) {
+              c.unknownIntros = l;
+              profiles.touch();
+            }),
+            LinesField(
+              label: 'Öneriler',
+              hint: 'Her satır "tür: cümle". Türler: şaka, bilmece, yarışma, tahmin, bilgi, şarkı, matematik.',
+              lines: c.topicOffers,
+              minLines: 4,
+              onChanged: (l) {
+                c.topicOffers = l;
+                profiles.touch();
+              },
+            ),
+            LinesField(
+              label: 'Önerilecek bir şey yoksa',
+              hint: 'Bütün etkinlikler kapalıysa bunlardan biri söylenir.',
+              lines: c.fallbacks,
+              minLines: 2,
+              onChanged: (l) {
+                c.fallbacks = l;
+                profiles.touch();
+              },
+            ),
+          ],
+        ),
+        SectionCard(
+          title: '"Neler yapabilirsin?" cevabı',
+          subtitle: 'Soru-cevapta eylemi "Neler yapabildiğini anlat" olan madde bu cümleyi kullanır. {liste} yerine açık özelliklerden '
+              'birkaçı gelir (ör. "şaka yapabilirim, bilmece sorabilirim ve sayı tahmin oyunu oynayabiliriz").',
+          icon: Icons.auto_awesome,
+          children: [
+            LinesField(label: 'Cümleler', lines: c.capabilityIntros, minLines: 2, onChanged: (l) {
+              c.capabilityIntros = l;
               profiles.touch();
             }),
           ],
         ),
+        _heardSection(profiles),
         SectionCard(
           title: 'Hazır cümleler',
           subtitle: 'Öğretmenin tek dokunuşla söyletebileceği cümleler. Uzaktan panelde ve sağ üst köşedeki yazı kutusunda düğme olarak çıkar.',
@@ -175,6 +279,49 @@ class _ConversationScreenState extends State<ConversationScreen> {
               lines: c.wakeWords,
               onChanged: (l) {
                 c.wakeWords = l;
+                profiles.touch();
+              },
+            ),
+            LinesField(
+              key: ValueKey('aliases$_aliasRev'),
+              label: 'Ses tanımanın adı yanlış yazdığı hâller',
+              hint: 'Her satıra bir tane (ör. "biz can", "tezcan"). Yalnızca cümlenin başında aranır. '
+                  'Aşağıdaki "Son duyulanlar"dan tek dokunuşla eklenebilir.',
+              minLines: 2,
+              lines: c.wakeAliases,
+              onChanged: (l) {
+                c.wakeAliases = l;
+                profiles.touch();
+              },
+            ),
+            LinesField(
+              label: 'Ses tanımanın yanlış yazdığı sözler',
+              hint: 'Her satıra "yanlış = doğru" (ör. "marhaba = merhaba", "bendeyim = ben de iyiyim"). '
+                  'Uygulama sık yanlış duyulmaların çoğunu zaten düzeltir; burası ek düzeltmeler içindir.',
+              minLines: 2,
+              lines: c.heardFixes,
+              onChanged: (l) {
+                c.heardFixes = l;
+                profiles.touch();
+              },
+            ),
+            LinesField(
+              label: 'Ad duyulmayınca ekranda yazan uyarı',
+              hint: '"Adı duyulmayınca ekranda uyar" özelliği açıksa. {ad} robotun adıdır.',
+              minLines: 1,
+              lines: c.wakeHints,
+              onChanged: (l) {
+                c.wakeHints = l;
+                profiles.touch();
+              },
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Uyarıyı sesli de söyle'),
+              subtitle: const Text('En fazla 45 saniyede bir. Kalabalıkta kapalı kalması önerilir.'),
+              value: c.wakeHintSpoken,
+              onChanged: (v) {
+                c.wakeHintSpoken = v;
                 profiles.touch();
               },
             ),

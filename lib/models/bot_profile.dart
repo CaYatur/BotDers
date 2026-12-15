@@ -32,6 +32,10 @@ const List<FeatureInfo> allFeatures = [
       'Sadece adı söylenince (ör. "İzcan, ...") cevap verir. Kalabalık ve gürültülü yerler için.', false),
   FeatureInfo('fallbackReply', 'Anlamayınca cevap ver',
       'Hiçbir şey eşleşmezse "anlayamadım" gibi bir cevap verir. Gürültülü yerde kapatılabilir.', true),
+  FeatureInfo('wakeHint', 'Adı duyulmayınca ekranda uyar',
+      'İsimle uyandırma açıkken biri konuşur ama adı duyulmazsa ekranda "Benimle konuşmak için önce adımı söyle" yazar. Ekranın üstünde robotun adını mı beklediği yoksa dinlediği mi görünür.', true),
+  FeatureInfo('earlyListen', 'Konuşmasının sonunu dinle',
+      'Robot cümlesini bitirmek üzereyken mikrofonu açar; çocuk erken başlasa da cümlenin başı kaçmaz.', true),
   FeatureInfo('askRepeat', 'Duyup anlayamayınca tekrar iste',
       'Biri konuştu ama ne dediği çıkarılamadıysa "Bir daha söyler misin?" der. Böylece çocuk cevapsız kalmaz.', true),
   FeatureInfo('smartListening', 'Akıllı dinleme',
@@ -184,6 +188,10 @@ class QaItem {
   String emotion; // Emotion adı
   bool enabled;
 
+  /// Boş değilse bu cevap yalnızca hemen önce verilen cevaptan sonra geçerlidir
+  /// (ör. "Nasılsın?" → "İyiyim" / "Kötüyüm"). Önceki maddenin id'si.
+  String afterId;
+
   QaItem({
     String? id,
     this.category = 'Genel',
@@ -193,6 +201,7 @@ class QaItem {
     this.actionArg = '',
     this.emotion = 'happy',
     this.enabled = true,
+    this.afterId = '',
   })  : id = id ?? newId('sc'),
         questions = questions ?? [],
         answers = answers ?? [];
@@ -206,6 +215,7 @@ class QaItem {
         if (actionArg.isNotEmpty) 'actionArg': actionArg,
         'emotion': emotion,
         'enabled': enabled,
+        if (afterId.isNotEmpty) 'afterId': afterId,
       };
 
   factory QaItem.fromJson(Map<String, dynamic> j) => QaItem(
@@ -217,10 +227,12 @@ class QaItem {
         actionArg: _s(j['actionArg'], ''),
         emotion: _s(j['emotion'], 'happy'),
         enabled: _b(j['enabled'], true),
+        afterId: _s(j['afterId'], ''),
       );
 
   static const Map<String, String> actionLabels = {
     'none': 'Eylem yok',
+    'capabilities': 'Neler yapabildiğini anlat (açık özelliklerden)',
     'playSong': 'Şarkı çal',
     'stopMusic': 'Müziği durdur',
     'tellTime': 'Saati söyle',
@@ -292,6 +304,31 @@ class ConversationSettings {
   /// "Hayır" denince söylenenler.
   List<String> didYouMeanNoReplies;
 
+  /// Ses tanımanın adı yanlış yazdığı hâller (ör. "biz can", "tezcan").
+  /// Yalnızca cümlenin başında aranır.
+  List<String> wakeAliases;
+
+  /// Ses tanımanın sık yanlış yazdığı sözler: her satır "yanlış = doğru" (ör. "marhaba = merhaba").
+  /// Uygulamanın kendi listesine ek olarak tüm sorularda kullanılır.
+  List<String> heardFixes;
+
+  /// Ad duyulmayınca ekranda gösterilecek uyarılar; {ad} robotun adıdır.
+  List<String> wakeHints;
+
+  /// Uyarı ekranda yazılmakla kalmasın, sesli de söylensin.
+  bool wakeHintSpoken;
+
+  /// "Neler yapabilirsin?" cevabının girişleri; {liste} açık özelliklerle dolar.
+  List<String> capabilityIntros;
+
+  /// Bilmediği bir şey sorulunca öneriden önce söylenenler ("Hmm, bunu bilmiyorum.").
+  List<String> unknownIntros;
+
+  /// Bilmediği bir şey sorulunca rastgele önerdiği etkinlikler. Her satır "tür: cümle".
+  /// Türler: şaka, bilmece, yarışma, tahmin, bilgi, şarkı, matematik. Yalnızca açık
+  /// özellikler önerilir; "evet" denirse başlar.
+  List<String> topicOffers;
+
   ConversationSettings({
     List<String>? greetings,
     List<String>? fallbacks,
@@ -321,7 +358,22 @@ class ConversationSettings {
     this.maxUtteranceSec = 12,
     List<String>? didYouMeanPhrases,
     List<String>? didYouMeanNoReplies,
-  })  : didYouMeanPhrases = didYouMeanPhrases ?? ['Bunu mu demek istedin: {soru}?'],
+    List<String>? wakeAliases,
+    List<String>? heardFixes,
+    List<String>? wakeHints,
+    this.wakeHintSpoken = false,
+    List<String>? capabilityIntros,
+    List<String>? unknownIntros,
+    List<String>? topicOffers,
+  })  : wakeAliases = wakeAliases ?? [],
+        heardFixes = heardFixes ?? [],
+        wakeHints = wakeHints ?? ['Benimle konuşmak için önce adımı söyle: {ad}'],
+        capabilityIntros = capabilityIntros ??
+            ['Seninle neler yapabiliriz biliyor musun? {liste}. Hangisini istersin?',
+             'Birlikte {liste}. Hadi birini seç!'],
+        unknownIntros = unknownIntros ?? [...defaultUnknownIntros],
+        topicOffers = topicOffers ?? [...defaultTopicOffers],
+        didYouMeanPhrases = didYouMeanPhrases ?? ['Bunu mu demek istedin: {soru}?'],
         didYouMeanNoReplies = didYouMeanNoReplies ?? ['Tamam, bir daha başka sözlerle söyler misin?'],
         askRepeatPhrases = askRepeatPhrases ??
             ['Seni tam duyamadım, bir daha söyler misin?', 'Bir daha söyler misin? Bu sefer biraz daha yüksek sesle.'],
@@ -368,7 +420,35 @@ class ConversationSettings {
         'maxUtteranceSec': maxUtteranceSec,
         'didYouMeanPhrases': didYouMeanPhrases,
         'didYouMeanNoReplies': didYouMeanNoReplies,
+        'wakeAliases': wakeAliases,
+        'heardFixes': heardFixes,
+        'wakeHints': wakeHints,
+        'wakeHintSpoken': wakeHintSpoken,
+        'capabilityIntros': capabilityIntros,
+        'unknownIntros': unknownIntros,
+        'topicOffers': topicOffers,
       };
+
+  static const defaultUnknownIntros = [
+    'Hmm, bunu bilmiyorum.',
+    'Onu henüz öğrenmedim.',
+    'Bunu bilmiyorum ama aklıma güzel bir fikir geldi!',
+    'Ah, onu bilemedim.',
+    'Bunu sonra öğrenirim.',
+  ];
+
+  static const defaultTopicOffers = [
+    'şaka: Sana komik bir şaka anlatayım mı?',
+    'şaka: Seni biraz güldüreyim mi? Bir şakam var!',
+    'bilmece: Sana bir bilmece sorayım mı?',
+    'bilmece: Bilmeceleri sever misin? Bir tane sorayım mı?',
+    'yarışma: Küçük bir bilgi yarışması yapalım mı?',
+    'tahmin: Aklımdan bir sayı tuttum, tahmin etmek ister misin?',
+    'bilgi: Sana ilginç bir bilgi söyleyeyim mi?',
+    'bilgi: Çok şaşırtıcı bir şey biliyorum, anlatayım mı?',
+    'şarkı: Sana bir şarkı söyleyeyim mi?',
+    'matematik: Bir matematik sorusu sorayım mı? Bakalım bilecek misin!',
+  ];
 
   factory ConversationSettings.fromJson(Map<String, dynamic>? j) {
     if (j == null) return ConversationSettings();
@@ -401,6 +481,13 @@ class ConversationSettings {
       maxUtteranceSec: _i(j['maxUtteranceSec'], 12).clamp(5, 30),
       didYouMeanPhrases: j['didYouMeanPhrases'] is List ? _strList(j['didYouMeanPhrases']) : null,
       didYouMeanNoReplies: j['didYouMeanNoReplies'] is List ? _strList(j['didYouMeanNoReplies']) : null,
+      wakeAliases: _strList(j['wakeAliases']),
+      heardFixes: _strList(j['heardFixes']),
+      wakeHints: j['wakeHints'] is List ? _strList(j['wakeHints']) : null,
+      wakeHintSpoken: _b(j['wakeHintSpoken'], false),
+      capabilityIntros: j['capabilityIntros'] is List ? _strList(j['capabilityIntros']) : null,
+      unknownIntros: j['unknownIntros'] is List ? _strList(j['unknownIntros']) : null,
+      topicOffers: j['topicOffers'] is List ? _strList(j['topicOffers']) : null,
     );
   }
 }
@@ -847,7 +934,7 @@ class GameSettings {
         stopWords = stopWords ?? ['yeter', 'bitir', 'oyunu bitir', 'dur', 'oynamak istemiyorum'],
         passWords = passWords ?? ['bilmiyorum', 'pas', 'söyle', 'cevabı söyle'],
         correctReplies = correctReplies ?? ['Bravo, doğru cevap!', 'Harikasın, bildin!', 'Süper, aynen öyle!'],
-        wrongReplies = wrongReplies ?? ['Olmadı ama çok yaklaştın.', 'Bu sefer olmadı.'],
+        wrongReplies = wrongReplies ?? ['Olmadı.', 'Bu sefer olmadı.', 'Hımm, o değil.'],
         endPhrases = endPhrases ?? ['{toplam} sorudan {dogru} tanesini bildin. Çok güzel oynadın!'];
 
   Map<String, dynamic> toJson() => {
@@ -880,7 +967,12 @@ class GameSettings {
       stopWords: opt('stopWords'),
       passWords: opt('passWords'),
       correctReplies: opt('correctReplies'),
-      wrongReplies: opt('wrongReplies'),
+      // Eski varsayılan "Olmadı ama çok yaklaştın." her yanlışta söyleniyordu ve
+      // yanıltıcıydı; kayıtlı profillerden çıkarılır.
+      wrongReplies: () {
+        final w = opt('wrongReplies')?.where((e) => !e.toLowerCase().contains('çok yaklaştın')).toList();
+        return (w == null || w.isEmpty) ? null : w;
+      }(),
       endPhrases: opt('endPhrases'),
       repeatAfterSec: _i(j['repeatAfterSec'], 20).clamp(0, 120),
       idleExitSec: _i(j['idleExitSec'], 60).clamp(20, 600),
