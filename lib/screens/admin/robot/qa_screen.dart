@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../../models/bot_profile.dart';
+import '../../../models/default_chat.dart';
 import '../../../models/face_config.dart';
 import '../../../services/chat_service.dart';
 import '../../../services/profile_service.dart';
@@ -34,7 +35,7 @@ class _QaScreenState extends State<QaScreen> {
     final p = context.read<ProfileService>().profile;
     final input = _test.text.trim();
     if (input.isEmpty) return;
-    final m = bestMatch<QaItem>(input, p.qa.where((q) => q.enabled), (q) => q.questions,
+    final m = bestMatch<QaItem>(input, p.qa.where((q) => q.enabled && q.afterId.isEmpty), (q) => q.questions,
         threshold: p.conversation.matchThreshold);
     setState(() {
       _testItem = m?.item;
@@ -97,6 +98,32 @@ class _QaScreenState extends State<QaScreen> {
             ],
           ],
         ),
+        SectionCard(
+          title: 'Hazır sohbetler',
+          subtitle: 'Selamlaşma, "nasılsın", tanışma, duygular, en sevdiklerim, hikâye gibi sıcak sohbetlerden '
+              'bu listede olmayanları ekler. Aynı soruyu soran eski maddeler silinmez, yalnızca kapatılır.',
+          icon: Icons.forum,
+          children: [
+            Align(
+              alignment: Alignment.centerLeft,
+              child: OutlinedButton.icon(
+                icon: const Icon(Icons.playlist_add),
+                label: const Text('Yeni hazır sohbetleri ekle'),
+                onPressed: () async {
+                  ({int added, int disabled})? r;
+                  await profiles.update((pp) => r = mergeDefaultChat(pp));
+                  if (!context.mounted || r == null) return;
+                  showSnack(
+                      context,
+                      r!.added == 0
+                          ? 'Hazır sohbetlerin hepsi zaten listede.'
+                          : '${r!.added} sohbet eklendi'
+                              '${r!.disabled > 0 ? ', aynı soruyu soran ${r!.disabled} eski madde kapatıldı' : ''}.');
+                },
+              ),
+            ),
+          ],
+        ),
         TextField(
           controller: _search,
           decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'Ara...', border: OutlineInputBorder()),
@@ -122,6 +149,7 @@ class _QaScreenState extends State<QaScreen> {
                   style: TextStyle(fontWeight: FontWeight.w600, color: item.enabled ? null : Colors.grey)),
               subtitle: Text(
                 [
+                  if (item.afterId.isNotEmpty) '↳ ${_parentLabel(p, item.afterId)} sorusunun devamı',
                   if (item.questions.length > 1) '+${item.questions.length - 1} söyleniş',
                   if (item.answers.isNotEmpty) '→ ${item.answers.first}',
                   if (item.action != 'none') '⚙ ${QaItem.actionLabels[item.action]}',
@@ -147,6 +175,13 @@ class _QaScreenState extends State<QaScreen> {
       editQaItem(context, original, isNew: isNew);
 }
 
+String _parentLabel(BotProfile p, String id) {
+  for (final x in p.qa) {
+    if (x.id == id) return '"${x.questions.isEmpty ? x.id : x.questions.first}"';
+  }
+  return '(silinmiş madde)';
+}
+
 /// Soru-cevap düzenleyicisini açar; kaydedilirse profile yazar. Kaydedildiyse true döner.
 Future<bool> editQaItem(BuildContext context, QaItem original, {bool isNew = false}) async {
   final p = context.read<ProfileService>().profile;
@@ -157,6 +192,10 @@ Future<bool> editQaItem(BuildContext context, QaItem original, {bool isNew = fal
         item: QaItem.fromJson(original.toJson()),
         isNew: isNew,
         categories: <String>{for (final x in p.qa) x.category}.toList()..sort(),
+        parents: [
+          for (final x in p.qa)
+            if (x.id != original.id && x.questions.isNotEmpty) (id: x.id, label: x.questions.first),
+        ],
       ),
     ),
   );
@@ -178,7 +217,8 @@ class _QaEditor extends StatefulWidget {
   final QaItem item;
   final bool isNew;
   final List<String> categories;
-  const _QaEditor({required this.item, required this.isNew, required this.categories});
+  final List<({String id, String label})> parents;
+  const _QaEditor({required this.item, required this.isNew, required this.categories, required this.parents});
 
   @override
   State<_QaEditor> createState() => _QaEditorState();
@@ -306,6 +346,22 @@ class _QaEditorState extends State<_QaEditor> {
                 decoration: const InputDecoration(labelText: 'Kategori'),
               );
             },
+          ),
+          DropdownButtonFormField<String>(
+            isExpanded: true,
+            value: widget.parents.any((x) => x.id == q.afterId) ? q.afterId : '',
+            decoration: const InputDecoration(
+              labelText: 'Sohbetin devamı mı?',
+              helperText: 'Seçilirse bu soru yalnızca o cevaptan hemen sonra geçerli olur. '
+                  'Ör. robot "Sen nasılsın?" dedikten sonra "iyiyim".',
+              helperMaxLines: 3,
+            ),
+            items: [
+              const DropdownMenuItem(value: '', child: Text('Hayır, her zaman geçerli')),
+              for (final x in widget.parents)
+                DropdownMenuItem(value: x.id, child: Text('"${x.label}" cevabından sonra', overflow: TextOverflow.ellipsis)),
+            ],
+            onChanged: (v) => setState(() => q.afterId = v ?? ''),
           ),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,

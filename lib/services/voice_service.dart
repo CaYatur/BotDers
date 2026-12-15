@@ -10,6 +10,8 @@ import 'package:path_provider/path_provider.dart';
 import 'model_service.dart';
 import 'vad_worker.dart';
 import 'audio_prep.dart';
+import 'echo_gate.dart';
+import 'heard_log.dart';
 import 'sherpa_worker.dart';
 import 'wav_encoder.dart';
 import 'text_matcher.dart';
@@ -99,6 +101,31 @@ class VoiceService extends ChangeNotifier {
   /// konuşulan kısmı gönderir. Kapalıysa ya da algılayıcı açılamazsa ses düzeyine bakılır.
   bool useVad = true;
 
+  /// Robot cümlesini bitirmek üzereyken mikrofonu açar (yalnızca akıllı dinlemede).
+  /// Konuşma bitince dinlemeye beklemeden geçilir; robotun son anlarında başlayan söz kaçmaz.
+  bool earlyListen = true;
+
+  /// Mikrofon robot konuşurken önceden açıldı mı (ses tutuluyor ama henüz dinlenmiyor).
+  bool _earlyArmed = false;
+  Timer? _earlyTimer;
+
+  /// Konuşma bitince dinlemeye geçerken (araya giren konuşma yoksa) son ne kadar ses tutulsun.
+  static const int _earlyKeepSamples = 16000 * 6 ~/ 10;
+
+  /// Robot konuşurken en fazla ne kadar ses tutulur.
+  static const int _earlyMaxSamples = 16000 * 10;
+
+  /// Robot konuşurken gelen ses parçaları: ses, araya giren konuşma mı, robotun o anki sesi.
+  final List<({Float32List data, bool speech, double env})> _armChunks = [];
+  int _armSamples = 0; // tutulan toplam örnek
+  int _armTotal = 0; // açıldığından beri gelen örnek
+  int _armDropped = 0; // baştan atılan örnek
+  DateTime? _armAt;
+  final EchoGate _echo = EchoGate();
+
+  /// Araya giren konuşma algılandı mı (tanı ve sınama için).
+  bool get bargeInHeard => _echo.speechStart != null;
+
   /// Konuşma başladıktan sonra en uzun dinleme (saniye). Gürültülü sınıfta konuşma bitmiş
   /// sayılmasa bile bu süre dolunca duyulan kısım tanımaya gönderilir.
   int maxUtteranceSec = 12;
@@ -137,6 +164,7 @@ class VoiceService extends ChangeNotifier {
   void suspendListening() {
     _suspendCount++;
     if (_state == VoiceState.listening) cancelListening();
+    if (_earlyArmed) _disarmEarly();
   }
 
   void resumeListening() {
@@ -198,6 +226,14 @@ class VoiceService extends ChangeNotifier {
   static const int _pollMs = 100;
   static const int _minVoicedMs = 200;
   static const int _minRecognizedTextLength = 2;
+
+  /// Yazıya dökülen metin cevap için yeterli mi? Tek haneli sayılar ("4", "9") da sayılır:
+  /// oyunlarda çocuk yalnızca sayıyı söyler.
+  static bool usableText(String text) =>
+      text.length >= _minRecognizedTextLength || RegExp(r'^\d+$').hasMatch(text);
+
+  /// Robot konuşmaya başladığı için hemen iletilemeyen duyulan cümle; konuşma bitince iletilir.
+  String? _deferredResult;
 
   /// Konuşurken ağzın ne kadar açık olacağı (0..1).
   double get mouthLevel {
@@ -275,6 +311,21 @@ class VoiceService extends ChangeNotifier {
     final c = _speakCompleter;
     _speakCompleter = null;
     if (c != null && !c.isCompleted) c.complete();
+    final deferred = _deferredResult;
+    _deferredResult = null;
+    if (deferred != null && onResult != null) {
+      // Robot konuşurken yazıya dökülen cümle: şimdi cevaplansın.
+      _lastRecognizedText = deferred;
+      Future.microtask(() => onResult?.call(deferred));
+      return;
+    }
+    if (_earlyArmed && _state == VoiceState.idle) {
+      // Hemen ardından yeni bir cümle gelebilir; mikrofon açık kalır, kısa bekleyip dinlemeye geç.
+      Future.delayed(const Duration(milliseconds: 150), () {
+        if (_earlyArmed && _state == VoiceState.idle && _speakCompleter == null) _promoteEarlyListen();
+      });
+      return;
+    }
     _scheduleAutoListen();
   }
 
@@ -550,6 +601,11 @@ class VoiceService extends ChangeNotifier {
       debugPrint('STT not available - models not downloaded');
       return;
     }
+    if (_earlyArmed && _streamMode) {
+      // Mikrofon zaten açık (robotun konuşmasının sonundan beri): onu kullan.
+      _promoteEarlyListen();
+      return;
+    }
 
     _state = VoiceState.listening;
     _lastRecognizedText = '';
@@ -629,7 +685,8 @@ class VoiceService extends ChangeNotifier {
   static const int _preRollSamples = 16000 * 2;
 
   void _onAudioChunk(Uint8List bytes) {
-    if (!_streamMode || _state != VoiceState.listening || _finishing) return;
+    if (!_streamMode || _finishing) return;
+    if (_state != VoiceState.listening && !_earlyArmed) return;
     // 16 bit örnekler; parça tek sayıda bayt ile bölünmüş olabilir.
     var data = bytes;
     if (_carryByte != null) {
@@ -651,6 +708,11 @@ class VoiceService extends ChangeNotifier {
       final v = bd.getInt16(i * 2, Endian.little) / 32768.0;
       f[i] = v;
       sum += v * v;
+    }
+    if (_earlyArmed) {
+      // Robot hâlâ konuşuyor: sesi biriktir, VAD'a verme (kendi sesini konuşma sanmasın).
+      _armEarlyChunk(f, math.sqrt(sum / n));
+      return;
     }
     _chunks.add(f);
     _bufLen += n;
@@ -833,6 +895,8 @@ class VoiceService extends ChangeNotifier {
   /// Dinlemeyi bırakır ve kaydı çöpe atar (sonuç üretmez).
   Future<void> cancelListening() async {
     _stopTimers();
+    _earlyArmed = false;
+    _earlyTimer?.cancel();
     if (_streamMode) {
       _finishing = true;
       _streamMode = false;
@@ -949,7 +1013,8 @@ class VoiceService extends ChangeNotifier {
         _state = VoiceState.thinking;
         notifyListeners();
       }
-      final samples = prepared ? raw : AudioPrep.prepare(raw, 16000);
+      final prepped = prepared ? raw : AudioPrep.prepare(raw, 16000);
+      final samples = AudioPrep.padShort(prepped, 16000);
       if (samples.isEmpty) {
         _state = VoiceState.idle;
         notifyListeners();
@@ -964,10 +1029,23 @@ class VoiceService extends ChangeNotifier {
       lastSttAudioMs = samples.length * 1000 ~/ 16000;
       debugPrint('STT result: "$text" (${lastSttMs} ms, ${lastSttAudioMs} ms ses)');
 
-      if (_state != VoiceState.thinking) return; // bu arada başka bir şey (duyuru vb.) başladı
+      if (_state != VoiceState.thinking) {
+        // Bu arada robot başka bir şey söylemeye başladı (duyuru, sayaç vb.). Eskiden duyulan
+        // cümle burada çöpe gidiyordu ("düşündü, cevap vermedi"); şimdi konuşma bitince iletilir.
+        if (usableText(text)) {
+          if (_state == VoiceState.speaking) {
+            _deferredResult = text;
+            HeardLog.instance.add(text, 'Robot konuşmaya başlamıştı, konuşma bitince cevaplanacak');
+          } else {
+            _lastRecognizedText = text;
+            onResult?.call(text);
+          }
+        }
+        return;
+      }
 
       _state = VoiceState.idle;
-      if (text.length >= _minRecognizedTextLength) {
+      if (usableText(text)) {
         _lastRecognizedText = text;
         notifyListeners();
         onResult?.call(text);
@@ -976,6 +1054,9 @@ class VoiceService extends ChangeNotifier {
         notifyListeners();
         onUnclear!.call();
       } else {
+        if (voicedMs >= 350) {
+          HeardLog.instance.add(text.isEmpty ? '(boş)' : text, 'Kısa bir ses duyuldu, yazıya dökülemedi');
+        }
         notifyListeners();
         _scheduleAutoListen(delayMs: 300);
       }
@@ -1216,6 +1297,8 @@ class VoiceService extends ChangeNotifier {
       _playStart = DateTime.now();
       notifyListeners();
 
+      _scheduleEarlyListen(myTurn, durationMs);
+
       // Güvenlik: oynatıcı bitiş olayını kaçırırsa da takılmayalım.
       Future.delayed(Duration(milliseconds: durationMs + 1500), () {
         if (myTurn == _ttsCounter && _state == VoiceState.speaking) _finishSpeaking();
@@ -1225,6 +1308,174 @@ class VoiceService extends ChangeNotifier {
       _finishSpeaking();
     }
     return completer.future;
+  }
+
+  void _scheduleEarlyListen(int myTurn, int durationMs) {
+    _earlyTimer?.cancel();
+    if (!earlyListen || !_autoListen || !vadActive || !canListen || isSuspended) return;
+    // Mikrofon konuşmanın başında açılır: robot konuşurken araya giren cevap da tutulur.
+    _earlyTimer = Timer(Duration.zero, () => _armEarly(myTurn));
+  }
+
+  /// Robotun o anki sesi (zarf), hoparlör-mikrofon gecikmesi için çevresiyle birlikte.
+  double _envAt(int msFromPlayStart) {
+    if (_mouthEnvelope.isEmpty) return 0;
+    final from = (msFromPlayStart - 350) ~/ _envelopeMs;
+    final to = (msFromPlayStart + 120) ~/ _envelopeMs;
+    double m = 0;
+    for (var i = math.max(0, from); i <= to && i < _mouthEnvelope.length; i++) {
+      if (_mouthEnvelope[i] > m) m = _mouthEnvelope[i];
+    }
+    return m;
+  }
+
+  /// Robot konuşurken gelen bir ses parçasını saklar ve araya giren konuşma var mı bakar.
+  void _armEarlyChunk(Float32List f, double rms) {
+    final start = _armTotal;
+    _armTotal += f.length;
+    double env = 0;
+    final ps = _playStart, aa = _armAt;
+    if (_state == VoiceState.speaking && ps != null && aa != null) {
+      final ms = aa.difference(ps).inMilliseconds + start * 1000 ~/ 16000;
+      env = _envAt(ms);
+    }
+    final noise = math.pow(10, _noiseFloorDb / 20).toDouble();
+    final speech = _echo.add(start, f.length, rms, env, noise);
+    _armChunks.add((data: f, speech: speech, env: env));
+    _armSamples += f.length;
+    while (_armChunks.length > 1 && _armSamples - _armChunks.first.data.length >= _earlyMaxSamples) {
+      _armSamples -= _armChunks.first.data.length;
+      _armDropped += _armChunks.first.data.length;
+      _armChunks.removeAt(0);
+    }
+  }
+
+  void _clearArm() {
+    _armChunks.clear();
+    _armSamples = 0;
+    _armTotal = 0;
+    _armDropped = 0;
+    _armAt = null;
+    _echo.reset();
+  }
+
+  /// Robot konuşurken tutulan sesten, dinlemeye geçerken kullanılacak kısmı çıkarır.
+  /// Araya giren konuşma varsa onun başından itibaren (robotun sesinin baskın olduğu
+  /// parçalar kısılarak); yoksa yalnızca son ~0,6 sn.
+  Float32List _armTail() {
+    final total = _armSamples;
+    if (total == 0) return Float32List(0);
+    final ss = _echo.speechStart;
+    int from;
+    if (ss != null) {
+      from = math.max(_armDropped, ss - 16000 * 3 ~/ 10) - _armDropped;
+    } else {
+      from = total - math.min(total, _earlyKeepSamples);
+    }
+    final out = Float32List(total - from);
+    var pos = 0; // tutulan sesteki konum
+    var w = 0;
+    for (final c in _armChunks) {
+      final end = pos + c.data.length;
+      if (end > from) {
+        final s0 = math.max(0, from - pos);
+        // Robotun sesi baskın ve çocuk konuşmuyor: kıs (tanıma robotun sözlerini yazmasın).
+        final gain = (ss != null && !c.speech && c.env > 0.25) ? 0.12 : 1.0;
+        for (var i = s0; i < c.data.length; i++) {
+          out[w++] = c.data[i] * gain;
+        }
+      }
+      pos = end;
+    }
+    return out;
+  }
+
+  /// Robotun konuşmasının son saniyesinde mikrofonu açar; ses birikir ama dinleme başlamaz.
+  Future<void> _armEarly(int myTurn) async {
+    if (myTurn != _ttsCounter || _state != VoiceState.speaking || _earlyArmed || _streamMode) return;
+    if (!_autoListen || isSuspended) return;
+    try {
+      if (!await _recorder.hasPermission()) return;
+      _resetStreamState();
+      _clearArm();
+      _armAt = DateTime.now();
+      _earlyArmed = true;
+      final stream = await _recorder.startStream(_recordConfig(AudioEncoder.pcm16bits));
+      if (!_earlyArmed) {
+        // Bu arada iptal edildi.
+        try {
+          await _recorder.stop();
+        } catch (_) {}
+        return;
+      }
+      _streamMode = true;
+      _streamSub = stream.listen(_onAudioChunk, onError: (e) => debugPrint('Mikrofon akışı: $e'));
+    } catch (e) {
+      debugPrint('Erken dinleme açılamadı: $e');
+      await _disarmEarly();
+    }
+  }
+
+  /// Önceden açılan mikrofonu kapatır (konuşma kesildi, uyku, duyuru vb.).
+  Future<void> _disarmEarly() async {
+    _earlyTimer?.cancel();
+    if (!_earlyArmed) return;
+    _earlyArmed = false;
+    _clearArm();
+    if (_state == VoiceState.listening) return;
+    _streamMode = false;
+    await _streamSub?.cancel();
+    _streamSub = null;
+    _chunks.clear();
+    _bufLen = 0;
+    try {
+      if (await _recorder.isRecording()) await _recorder.stop();
+    } catch (_) {}
+  }
+
+  /// Robot sustu: önceden açık mikrofonla hemen dinlemeye geç, son ~0,6 sn sesi de kullan.
+  void _promoteEarlyListen() {
+    _earlyArmed = false;
+    _earlyTimer?.cancel();
+    if (!_streamMode || !_autoListen || isSuspended || !canListen || !vadActive) {
+      unawaited(_disarmEarlyForce());
+      _scheduleAutoListen();
+      return;
+    }
+    final barge = _echo.speechStart != null;
+    final tail = _armTail();
+    _clearArm();
+    if (barge) HeardLog.instance.add('(robot konuşurken)', 'Robot konuşurken biri konuştu, o kısım da dinleniyor');
+    _resetStreamState();
+    _vad!.begin();
+    if (tail.isNotEmpty) {
+      _chunks.add(tail);
+      _bufLen = tail.length;
+      _vad!.feed(tail);
+    }
+    _state = VoiceState.listening;
+    _lastRecognizedText = '';
+    notifyListeners();
+    _recordingTimer?.cancel();
+    _recordingTimer = Timer(Duration(seconds: maxListenSec), () {
+      if (_speechDetected) {
+        stopListening();
+      } else {
+        // Konuşma yoksa akışı kapatıp yeniden aç (eski ses birikmesin).
+        unawaited(cancelListening().then((_) => _scheduleAutoListen(delayMs: 100)));
+      }
+    });
+  }
+
+  Future<void> _disarmEarlyForce() async {
+    _streamMode = false;
+    await _streamSub?.cancel();
+    _streamSub = null;
+    _chunks.clear();
+    _bufLen = 0;
+    try {
+      if (await _recorder.isRecording()) await _recorder.stop();
+    } catch (_) {}
   }
 
   /// Dosyayı çalar; oynatıcı sesi başlatamazsa yenisini kurup bir kez daha dener.
@@ -1297,6 +1548,7 @@ class VoiceService extends ChangeNotifier {
 
   Future<void> stopSpeaking() async {
     _ttsCounter++;
+    await _disarmEarly();
     try {
       await _audioPlayer.stop();
     } catch (e) {

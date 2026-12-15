@@ -81,6 +81,19 @@ class AudioPrep {
     return out;
   }
 
+  /// Kısa sözlerin ("on", "evet", "İzcan") başına ve sonuna sessizlik ekler. Whisper çok kısa
+  /// kayıtta sözü çoğu zaman yanlış yazıyor ya da hiç yazmıyor; ölçümlerde önüne ~0,5 sn,
+  /// arkasına ~1 sn sessizlik koymak kısa sayıları ve adı daha sık doğru çıkardı.
+  static Float32List padShort(Float32List x, int sampleRate,
+      {double shortSec = 1.6, double lead = 0.3, double tail = 0.7}) {
+    if (x.isEmpty || x.length >= shortSec * sampleRate) return x;
+    final l = (lead * sampleRate).round();
+    final t = (tail * sampleRate).round();
+    final out = Float32List(x.length + l + t);
+    out.setRange(l, l + x.length, x);
+    return out;
+  }
+
   /// Bir sesin perdesini [factor] kat yükseltir/alçaltır (süre de 1/factor olur).
   /// Konuşma hızı sentezde factor ile çarpılarak telafi edilir; sonuçta süre aynı kalır.
   static Float32List shiftPitch(Float32List x, double factor) {

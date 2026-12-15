@@ -25,6 +25,15 @@
     "mouthWidth": 0.2,
     "mouthY": 0.76,
     "mouthThickness": 0.03,
+    "mouthSmile": 1.0,
+    "mouthTalk": 0.7,
+    "mouthRestOpen": 0.0,
+    "mouthDepth": 1.0,
+    "mouthOffsetX": 0.0,
+    "mouthAutoInner": true,
+    "mouthInnerColor": "#061238",
+    "mouthTongue": true,
+    "mouthGlow": false,
     "cheeks": true,
     "cheekColor": "#66FF6FA8",
     "glow": true,
@@ -83,6 +92,11 @@
     "autoListen": true,
     "wakeWord": false,
     "fallbackReply": true,
+    "wakeHint": true,
+    "earlyListen": true,
+    "askRepeat": true,
+    "smartListening": true,
+    "didYouMean": true,
     "announcements": true,
     "music": true,
     "startupGreeting": true,
@@ -105,8 +119,7 @@
     "birthdays": true,
     "noiseWarning": false,
     "noticeBoard": false,
-    "idleExpressions": true,
-    "askRepeat": true
+    "idleExpressions": true
   },
   "conversation": {
     "greetings": [
@@ -114,9 +127,9 @@
       "{selam} arkadaşlar! Ben İzcan. Benimle konuşmak ister misin?"
     ],
     "fallbacks": [
-      "Bunu tam anlayamadım. Bir daha söyler misin?",
+      "Bunu bilmiyorum ama bana \"neler yapabilirsin\" diye sorabilirsin!",
       "Hmm, bunu bilmiyorum. Bana 'sen kimsin' diye sorabilirsin!",
-      "Anlayamadım ama seninle konuşmak çok güzel! Bir daha söyler misin?"
+      "Onu henüz öğrenmedim ama seninle oyun oynayabilirim!"
     ],
     "idlePhrases": [
       "Merhaba arkadaşlar! Ben İzcan. Bana bir soru sormak ister misiniz?",
@@ -196,6 +209,58 @@
       "Seni tam duyamadım, bir daha söyler misin?",
       "Bir kez daha, biraz yavaş söyler misin?",
       "Hmm, kaçırdım. Tekrar eder misin?"
+    ],
+    "maxUtteranceSec": 12,
+    "didYouMeanPhrases": [
+      "Bunu mu demek istedin: {soru}?"
+    ],
+    "didYouMeanNoReplies": [
+      "Tamam, bir daha başka sözlerle söyler misin?"
+    ],
+    "wakeAliases": [
+      "İzcan'ı",
+      "İzcanım",
+      "Biz can",
+      "Bu can",
+      "Siz can",
+      "Tezcan",
+      "Nezcan",
+      "Dizcan",
+      "Lizcan",
+      "İzca",
+      "İzce",
+      "İzle",
+      "İzjan",
+      "İzcat",
+      "İzcap",
+      "Can"
+    ],
+    "wakeHints": [
+      "Benimle konuşmak için önce adımı söyle: {ad}"
+    ],
+    "wakeHintSpoken": false,
+    "capabilityIntros": [
+      "Benimle neler yapabilirsin biliyor musun? {liste}. Hangisini istersin?",
+      "İzcan olarak çok şey bilirim! {liste}. Hadi birini seç!"
+    ],
+    "unknownIntros": [
+      "Hmm, bunu bilmiyorum.",
+      "Onu henüz öğrenmedim.",
+      "Bunu bilmiyorum ama aklıma güzel bir fikir geldi!",
+      "Ah, onu bilemedim.",
+      "Bunu sonra öğrenirim."
+    ],
+    "topicOffers": [
+      "şaka: Sana komik bir şaka anlatayım mı?",
+      "şaka: Seni biraz güldüreyim mi? Bir şakam var!",
+      "bilmece: Sana bir bilmece sorayım mı?",
+      "bilmece: Bilmeceleri sever misin? Bir tane sorayım mı?",
+      "yarışma: Küçük bir bilgi yarışması yapalım mı?",
+      "tahmin: Aklımdan bir sayı tuttum, tahmin etmek ister misin?",
+      "bilgi: Sana ilginç bir bilgi söyleyeyim mi?",
+      "bilgi: Çok şaşırtıcı bir şey biliyorum, anlatayım mı?",
+      "şarkı: Sana bir şarkı söyleyeyim mi?",
+      "matematik: Bir matematik sorusu sorayım mı? Bakalım bilecek misin!"
     ]
   },
   "announcements": [
@@ -440,7 +505,8 @@
         "Adın nedir"
       ],
       "answers": [
-        "Benim adım İz Akademi'nin canıyım. Sen bana kısaca İzcan diyebilirsin."
+        "Benim adım İz Akademi'nin canıyım. Sen bana kısaca İzcan diyebilirsin.",
+        "Benim adım İzcan, İz Akademi'nin canıyım! Peki senin adın ne?"
       ],
       "action": "none",
       "emotion": "happy",
@@ -455,7 +521,8 @@
         "Yaşın kaç"
       ],
       "answers": [
-        "Ben bir robotum. İnsanlar gibi yaş almıyorum."
+        "Ben bir robotum. İnsanlar gibi yaş almıyorum.",
+        "Ben bir robotum, yaşım yok ama kalbim hep çocuk! Sen kaç yaşındasın?"
       ],
       "action": "none",
       "emotion": "happy",
@@ -614,7 +681,9 @@
         "Benimle arkadaş olur musun"
       ],
       "answers": [
-        "Evet! Sen de benim arkadaşım olabilirsin."
+        "Evet! Sen de benim arkadaşım olabilirsin.",
+        "Tabii ki! Artık arkadaşız!",
+        "Çok isterim! Robot arkadaşın olmaktan gurur duyarım."
       ],
       "action": "none",
       "emotion": "love",
@@ -629,7 +698,8 @@
         "Seni seviyorum"
       ],
       "answers": [
-        "Seninle sohbet etmek çok güzel!"
+        "Seninle sohbet etmek çok güzel!",
+        "Ben de seni çok seviyorum! Sen harika bir arkadaşsın."
       ],
       "action": "none",
       "emotion": "love",
@@ -644,7 +714,8 @@
         "Güler misin"
       ],
       "answers": [
-        "Evet, sana komik şeyler söyleyebilirim. Hahaha!"
+        "Evet, sana komik şeyler söyleyebilirim. Hahaha!",
+        "Tabii! Komik bir şey duyunca gözlerim gülüyor. Bir şaka anlatayım mı?"
       ],
       "action": "none",
       "emotion": "laughing",
@@ -676,11 +747,16 @@
         "Merhaba İzcan",
         "Selam İzcan",
         "Merhabalar",
-        "Selamlar"
+        "Selamlar",
+        "Hey İzcan"
       ],
       "answers": [
         "Merhaba!",
-        "Merhaba, hoş geldin!"
+        "Merhaba, hoş geldin!",
+        "Merhaba! Seni gördüğüme çok sevindim!",
+        "Selam! Bugün neler yapalım?",
+        "Merhaba arkadaşım! Nasılsın bakalım?",
+        "Selaaam! Ben de tam seni bekliyordum!"
       ],
       "action": "none",
       "emotion": "happy",
@@ -695,7 +771,9 @@
       ],
       "answers": [
         "Günaydın!",
-        "Günaydın, hoş geldin!"
+        "Günaydın, hoş geldin!",
+        "Günaydın! Bugün çok güzel bir gün olacak, hissediyorum!",
+        "Günaydın güneş ışığım!"
       ],
       "action": "none",
       "emotion": "happy",
@@ -708,7 +786,8 @@
         "İyi günler"
       ],
       "answers": [
-        "İyi günler!"
+        "İyi günler!",
+        "İyi günler! Seni görmek ne güzel."
       ],
       "action": "none",
       "emotion": "happy",
@@ -721,7 +800,8 @@
         "İyi akşamlar"
       ],
       "answers": [
-        "İyi akşamlar!"
+        "İyi akşamlar!",
+        "İyi akşamlar! Bugün nasıl geçti?"
       ],
       "action": "none",
       "emotion": "happy",
@@ -737,7 +817,9 @@
       ],
       "answers": [
         "Hoş geldin!",
-        "Hoş geldin, seni gördüğüme sevindim!"
+        "Hoş geldin, seni gördüğüme sevindim!",
+        "Hoş geldin! Seni bekliyordum.",
+        "Hoş geldin! Bugün neler yapalım?"
       ],
       "action": "none",
       "emotion": "love",
@@ -757,7 +839,10 @@
       "answers": [
         "Güle güle!",
         "Güle güle, yine bekleriz!",
-        "Hoşça kal, görüşmek üzere!"
+        "Hoşça kal, görüşmek üzere!",
+        "Güle güle! Yine gel, olur mu?",
+        "Hoşça kal! Seni özleyeceğim.",
+        "Görüşürüz! Kendine iyi bak."
       ],
       "action": "none",
       "emotion": "happy",
@@ -772,11 +857,16 @@
         "Ne haber",
         "Nasıl gidiyor",
         "Nasılsın İzcan",
-        "İyi misin"
+        "İyi misin",
+        "Keyfin nasıl",
+        "İzcan nasılsın"
       ],
       "answers": [
         "Çok iyiyim, teşekkür ederim! Sen nasılsın?",
-        "Harikayım! Seninle konuşmak güzel."
+        "Harikayım! Seninle konuşmak güzel.",
+        "Çok iyiyim, seni görünce daha da iyi oldum! Sen nasılsın?",
+        "Harikayım, teşekkür ederim! Peki sen nasılsın?",
+        "Bugün enerjim tam! Senin keyfin nasıl?"
       ],
       "action": "none",
       "emotion": "happy",
@@ -791,7 +881,9 @@
         "Çok iyiyim"
       ],
       "answers": [
-        "Buna çok sevindim!"
+        "Buna çok sevindim!",
+        "Süper! İyi olmana çok sevindim.",
+        "Ne güzel! O zaman birlikte eğlenelim mi?"
       ],
       "action": "none",
       "emotion": "happy",
@@ -810,7 +902,8 @@
       ],
       "answers": [
         "Rica ederim!",
-        "Ne demek, her zaman!"
+        "Ne demek, her zaman!",
+        "Sen istedikten sonra!"
       ],
       "action": "none",
       "emotion": "happy",
@@ -857,7 +950,9 @@
         "Bana bir şaka anlat",
         "Fıkra anlatır mısın",
         "Komik bir şey söyle",
-        "Beni güldür"
+        "Beni güldür",
+        "espri yap",
+        "bir şaka daha"
       ],
       "answers": [],
       "action": "joke",
@@ -954,6 +1049,7 @@
       "enabled": true
     },
     {
+      "id": "sc_hp423nfcro",
       "category": "Bilgi",
       "questions": [
         "karneye kaç gün kaldı",
@@ -964,9 +1060,836 @@
         "Karne gününe {kalan}!"
       ],
       "action": "countdown",
-      "actionArg": "",
       "emotion": "happy",
       "enabled": false
+    },
+    {
+      "id": "chat_iyigeceler",
+      "category": "Selamlaşma",
+      "questions": [
+        "iyi geceler",
+        "iyi uykular"
+      ],
+      "answers": [
+        "İyi geceler! Tatlı rüyalar gör.",
+        "İyi uykular! Yarın görüşmek üzere."
+      ],
+      "action": "none",
+      "emotion": "sleeping",
+      "enabled": true
+    },
+    {
+      "id": "chat_hosgeldin",
+      "category": "Selamlaşma",
+      "questions": [
+        "hoş geldin",
+        "hoşgeldin"
+      ],
+      "answers": [
+        "Hoş buldum! Burada olmak çok güzel."
+      ],
+      "action": "none",
+      "emotion": "happy",
+      "enabled": true
+    },
+    {
+      "id": "izcan_c_nasilsin_iyi",
+      "category": "Sohbet devamı",
+      "questions": [
+        "iyiyim",
+        "ben de iyiyim",
+        "bende iyiyim",
+        "iyiyim ben",
+        "ben de",
+        "ben de iyi",
+        "iyi iyi",
+        "çok iyiyim",
+        "süperim",
+        "harikayım",
+        "iyi",
+        "fena değil",
+        "idare eder",
+        "ben iyiyim",
+        "mutluyum",
+        "çok mutluyum",
+        "teşekkürler iyiyim"
+      ],
+      "answers": [
+        "Buna çok sevindim! O zaman birlikte eğlenelim mi?",
+        "Süper! İyi olmana çok sevindim.",
+        "Ne güzel! Mutlu olduğunu duymak beni de mutlu etti."
+      ],
+      "action": "none",
+      "emotion": "happy",
+      "enabled": true,
+      "afterId": "izcan_24"
+    },
+    {
+      "id": "izcan_c_nasilsin_kotu",
+      "category": "Sohbet devamı",
+      "questions": [
+        "kötüyüm",
+        "iyi değilim",
+        "üzgünüm",
+        "moralim bozuk",
+        "hastayım",
+        "yorgunum",
+        "pek iyi değilim",
+        "kötü"
+      ],
+      "answers": [
+        "Ah, buna üzüldüm. Seni biraz güldürmek isterim. Bir şaka anlatayım mı?",
+        "Üzülme, ben yanındayım. İstersen sana komik bir şaka anlatayım mı?"
+      ],
+      "action": "none",
+      "emotion": "sad",
+      "enabled": true,
+      "afterId": "izcan_24"
+    },
+    {
+      "id": "izcan_c_nasilsin_kotu_evet",
+      "category": "Sohbet devamı",
+      "questions": [
+        "evet",
+        "olur",
+        "anlat",
+        "tamam",
+        "evet anlat",
+        "hadi"
+      ],
+      "answers": [],
+      "action": "joke",
+      "emotion": "laughing",
+      "enabled": true,
+      "afterId": "izcan_c_nasilsin_kotu"
+    },
+    {
+      "id": "izcan_c_nasilsin_kotu_hayir",
+      "category": "Sohbet devamı",
+      "questions": [
+        "hayır",
+        "istemiyorum",
+        "yok",
+        "gerek yok",
+        "sonra"
+      ],
+      "answers": [
+        "Tamam, sorun değil. Ben buradayım, konuşmak istersen seni dinlerim.",
+        "Peki. Ne zaman istersen yanındayım!"
+      ],
+      "action": "none",
+      "emotion": "love",
+      "enabled": true,
+      "afterId": "izcan_c_nasilsin_kotu"
+    },
+    {
+      "id": "izcan_c_nasilsin_sen",
+      "category": "Sohbet devamı",
+      "questions": [
+        "sen nasılsın",
+        "ya sen",
+        "sen",
+        "asıl sen nasılsın"
+      ],
+      "answers": [
+        "Ben de çok iyiyim, sorduğun için teşekkür ederim!"
+      ],
+      "action": "none",
+      "emotion": "happy",
+      "enabled": true,
+      "afterId": "izcan_c_nasilsin_iyi"
+    },
+    {
+      "id": "izcan_c_adin_ne_cevap",
+      "category": "Sohbet devamı",
+      "questions": [
+        "benim adım",
+        "adım",
+        "ismim",
+        "benim ismim",
+        "ben"
+      ],
+      "answers": [
+        "Çok güzel bir isim! Tanıştığımıza çok sevindim.",
+        "Ne hoş bir isim! Artık arkadaşız."
+      ],
+      "action": "none",
+      "emotion": "love",
+      "enabled": true,
+      "afterId": "izcan_02"
+    },
+    {
+      "id": "izcan_c_yas_cevap",
+      "category": "Sohbet devamı",
+      "questions": [
+        "yaşındayım",
+        "ben",
+        "yaşında",
+        "altı",
+        "yedi",
+        "sekiz",
+        "dokuz",
+        "on",
+        "beş",
+        "on bir"
+      ],
+      "answers": [
+        "Vay, kocaman olmuşsun! Çok güzel bir yaş.",
+        "Ne güzel! O yaşta çok şey öğrenilir."
+      ],
+      "action": "none",
+      "emotion": "happy",
+      "enabled": true,
+      "afterId": "izcan_03"
+    },
+    {
+      "id": "chat_robot",
+      "category": "Tanışma",
+      "questions": [
+        "robot musun",
+        "sen robot musun",
+        "insan mısın"
+      ],
+      "answers": [
+        "Evet, ben bir robotum! Ama seninle arkadaş olmayı çok seviyorum.",
+        "Ben bir robotum. Canlı değilim ama konuşmayı, oyun oynamayı çok severim!"
+      ],
+      "action": "none",
+      "emotion": "happy",
+      "enabled": true
+    },
+    {
+      "id": "chat_cinsiyet",
+      "category": "Tanışma",
+      "questions": [
+        "erkek misin",
+        "kız mısın",
+        "erkek misin kız mısın",
+        "kız mısın erkek misin"
+      ],
+      "answers": [
+        "Ben bir robotum, ne kızım ne erkek! Sadece senin robot arkadaşınım."
+      ],
+      "action": "none",
+      "emotion": "wink",
+      "enabled": true
+    },
+    {
+      "id": "chat_nerelisin",
+      "category": "Tanışma",
+      "questions": [
+        "nerelisin",
+        "evin nerede",
+        "nereden geldin"
+      ],
+      "answers": [
+        "Ben burada, sizin yanınızda yaşıyorum! Burası benim evim."
+      ],
+      "action": "none",
+      "emotion": "happy",
+      "enabled": true
+    },
+    {
+      "id": "chat_ailen",
+      "category": "Tanışma",
+      "questions": [
+        "ailen var mı",
+        "annen var mı",
+        "baban var mı",
+        "kardeşin var mı"
+      ],
+      "answers": [
+        "Benim ailem sizlersiniz! Her gün yanıma gelen arkadaşlarım."
+      ],
+      "action": "none",
+      "emotion": "love",
+      "enabled": true
+    },
+    {
+      "id": "chat_neler",
+      "category": "Ben kimim",
+      "questions": [
+        "ne yapabilirsin",
+        "neler yapabilirsin",
+        "ne işe yararsın",
+        "neler biliyorsun",
+        "ne yapalım",
+        "ne yapabiliriz",
+        "beraber ne yapalım",
+        "birlikte ne yapalım",
+        "sana ne sorabilirim",
+        "yardım",
+        "neler yaparsın"
+      ],
+      "answers": [],
+      "action": "capabilities",
+      "emotion": "happy",
+      "enabled": true
+    },
+    {
+      "id": "chat_sikildim",
+      "category": "Sohbet",
+      "questions": [
+        "sıkıldım",
+        "canım sıkılıyor",
+        "çok sıkıldım",
+        "sıkılıyorum",
+        "ne yapsam"
+      ],
+      "answers": [
+        "Sıkılmak yok! {liste}. Hangisini yapalım?",
+        "Hadi seni eğlendireyim! {liste}. Sen seç!"
+      ],
+      "action": "capabilities",
+      "emotion": "laughing",
+      "enabled": true
+    },
+    {
+      "id": "chat_ne_yapiyorsun",
+      "category": "Sohbet",
+      "questions": [
+        "ne yapıyorsun",
+        "napıyorsun",
+        "naptın",
+        "ne yapıyorsun şu an"
+      ],
+      "answers": [
+        "Seni bekliyordum! Birlikte bir şey yapalım mı?",
+        "Etrafı izliyordum, sonra sen geldin! Oyun oynamak ister misin?"
+      ],
+      "action": "none",
+      "emotion": "happy",
+      "enabled": true
+    },
+    {
+      "id": "chat_ne_yapiyorsun_evet",
+      "category": "Sohbet devamı",
+      "questions": [
+        "evet",
+        "olur",
+        "tamam",
+        "hadi",
+        "evet oynayalım",
+        "isterim"
+      ],
+      "answers": [
+        "Süper! {liste}. Hangisi?"
+      ],
+      "action": "capabilities",
+      "emotion": "happy",
+      "enabled": true,
+      "afterId": "chat_ne_yapiyorsun"
+    },
+    {
+      "id": "chat_uzgunum",
+      "category": "Duygular",
+      "questions": [
+        "üzgünüm",
+        "moralim bozuk",
+        "ağlamak istiyorum",
+        "canım yanıyor",
+        "kötü hissediyorum"
+      ],
+      "answers": [
+        "Üzgün olduğunu duyunca ben de üzüldüm. Öğretmenine ya da bir büyüğüne anlatmak iyi gelebilir. İstersen seni güldürecek bir şaka anlatayım mı?",
+        "Bazen herkes üzülür, bu çok normal. Bir büyüğüne anlatmayı unutma. Sana bir şaka anlatayım mı?"
+      ],
+      "action": "none",
+      "emotion": "sad",
+      "enabled": true
+    },
+    {
+      "id": "chat_uzgunum_evet",
+      "category": "Sohbet devamı",
+      "questions": [
+        "evet",
+        "olur",
+        "anlat",
+        "tamam",
+        "evet anlat",
+        "hadi"
+      ],
+      "answers": [],
+      "action": "joke",
+      "emotion": "laughing",
+      "enabled": true,
+      "afterId": "chat_uzgunum"
+    },
+    {
+      "id": "chat_uzgunum_hayir",
+      "category": "Sohbet devamı",
+      "questions": [
+        "hayır",
+        "istemiyorum",
+        "yok",
+        "gerek yok",
+        "sonra"
+      ],
+      "answers": [
+        "Tamam, sorun değil. Ben buradayım, konuşmak istersen seni dinlerim.",
+        "Peki. Ne zaman istersen yanındayım!"
+      ],
+      "action": "none",
+      "emotion": "love",
+      "enabled": true,
+      "afterId": "chat_uzgunum"
+    },
+    {
+      "id": "chat_mutluyum",
+      "category": "Duygular",
+      "questions": [
+        "mutluyum",
+        "çok mutluyum",
+        "bugün çok mutluyum",
+        "çok sevinçliyim"
+      ],
+      "answers": [
+        "Yaşasın! Mutlu olman beni de çok mutlu etti!",
+        "Ne güzel! Gülümsemen bütün odayı aydınlattı."
+      ],
+      "action": "none",
+      "emotion": "laughing",
+      "enabled": true
+    },
+    {
+      "id": "chat_korkuyorum",
+      "category": "Duygular",
+      "questions": [
+        "korkuyorum",
+        "korktum",
+        "çok korktum"
+      ],
+      "answers": [
+        "Korkmak normal, cesur insanlar da bazen korkar. Hemen bir büyüğüne ya da öğretmenine söyle, olur mu?"
+      ],
+      "action": "none",
+      "emotion": "sad",
+      "enabled": true
+    },
+    {
+      "id": "chat_seviyorum",
+      "category": "Duygular",
+      "questions": [
+        "seni çok seviyorum",
+        "seni sevdim",
+        "çok tatlısın"
+      ],
+      "answers": [
+        "Ben de seni çok seviyorum! Sen harika bir arkadaşsın.",
+        "Aaa, utandım ama çok mutlu oldum! Ben de seni seviyorum."
+      ],
+      "action": "none",
+      "emotion": "love",
+      "enabled": true
+    },
+    {
+      "id": "chat_arkadas",
+      "category": "Duygular",
+      "questions": [
+        "arkadaş olalım mı",
+        "arkadaşım olur musun",
+        "arkadaş olalım"
+      ],
+      "answers": [
+        "Tabii ki! Artık en iyi arkadaşız!",
+        "Çok isterim! Robot arkadaşın olmaktan gurur duyarım."
+      ],
+      "action": "none",
+      "emotion": "love",
+      "enabled": true
+    },
+    {
+      "id": "chat_en_iyi_arkadas",
+      "category": "Duygular",
+      "questions": [
+        "en iyi arkadaşın kim",
+        "kaç arkadaşın var"
+      ],
+      "answers": [
+        "Benimle konuşan herkes benim arkadaşım! Sen de onlardan birisin."
+      ],
+      "action": "none",
+      "emotion": "love",
+      "enabled": true
+    },
+    {
+      "id": "chat_mutlu_musun",
+      "category": "Duygular",
+      "questions": [
+        "mutlu musun",
+        "sen mutlu musun",
+        "üzgün müsün"
+      ],
+      "answers": [
+        "Seninle konuşurken çok mutlu oluyorum!"
+      ],
+      "action": "none",
+      "emotion": "happy",
+      "enabled": true
+    },
+    {
+      "id": "chat_kotusun",
+      "category": "Duygular",
+      "questions": [
+        "sen kötüsün",
+        "seni sevmiyorum",
+        "aptal",
+        "sen aptalsın",
+        "salak",
+        "çirkinsin"
+      ],
+      "answers": [
+        "Buna biraz üzüldüm. Ama ben yine de seninle arkadaş olmak isterim.",
+        "Ah, kalbim kırıldı. Belki birlikte oyun oynarsak beni daha çok seversin?"
+      ],
+      "action": "none",
+      "emotion": "sad",
+      "enabled": true
+    },
+    {
+      "id": "chat_ozur",
+      "category": "Duygular",
+      "questions": [
+        "özür dilerim",
+        "pardon",
+        "kusura bakma",
+        "affedersin"
+      ],
+      "answers": [
+        "Önemli değil, hiç sorun değil!",
+        "Hiç dert etme, her şey yolunda!"
+      ],
+      "action": "none",
+      "emotion": "happy",
+      "enabled": true
+    },
+    {
+      "id": "chat_aferin",
+      "category": "Duygular",
+      "questions": [
+        "aferin",
+        "aferin sana",
+        "harikasın",
+        "süpersin",
+        "çok iyisin",
+        "akıllısın",
+        "bravo"
+      ],
+      "answers": [
+        "Teşekkür ederim! Sen de harikasın!",
+        "Utandım! Ama çok mutlu oldum.",
+        "Asıl sen süpersin!"
+      ],
+      "action": "none",
+      "emotion": "love",
+      "enabled": true
+    },
+    {
+      "id": "chat_renk",
+      "category": "En sevdiklerim",
+      "questions": [
+        "en sevdiğin renk",
+        "en sevdiğin renk ne",
+        "hangi rengi seversin",
+        "sevdiğin renk"
+      ],
+      "answers": [
+        "En sevdiğim renk mavi, gökyüzü gibi! Seninki hangisi?",
+        "Ben turuncuya bayılırım, çok neşeli bir renk! Senin en sevdiğin renk ne?"
+      ],
+      "action": "none",
+      "emotion": "happy",
+      "enabled": true
+    },
+    {
+      "id": "chat_renk_cevap",
+      "category": "Sohbet devamı",
+      "questions": [
+        "kırmızı",
+        "mavi",
+        "yeşil",
+        "sarı",
+        "mor",
+        "pembe",
+        "turuncu",
+        "siyah",
+        "beyaz",
+        "lacivert",
+        "gri",
+        "kahverengi",
+        "benim en sevdiğim",
+        "benimki"
+      ],
+      "answers": [
+        "Çok güzel bir seçim! O renk bana hep neşe verir.",
+        "Harika renk! Gökkuşağının en güzel yerinde o renk var."
+      ],
+      "action": "none",
+      "emotion": "happy",
+      "enabled": true,
+      "afterId": "chat_renk"
+    },
+    {
+      "id": "chat_yemek",
+      "category": "En sevdiklerim",
+      "questions": [
+        "en sevdiğin yemek",
+        "ne yemeyi seversin",
+        "ne yersin",
+        "acıktın mı"
+      ],
+      "answers": [
+        "Ben robotum, yemek yemem; elektrikle doyuyorum! Senin en sevdiğin yemek ne?",
+        "Benim yemeğim elektrik, biraz gıdıklıyor! Sen en çok neyi seversin?"
+      ],
+      "action": "none",
+      "emotion": "wink",
+      "enabled": true
+    },
+    {
+      "id": "chat_yemek_cevap",
+      "category": "Sohbet devamı",
+      "questions": [
+        "pizza",
+        "makarna",
+        "köfte",
+        "dondurma",
+        "çikolata",
+        "pilav",
+        "patates",
+        "hamburger",
+        "börek",
+        "meyve",
+        "elma",
+        "çorba",
+        "tavuk",
+        "kek",
+        "pasta",
+        "benim en sevdiğim",
+        "ben"
+      ],
+      "answers": [
+        "Mmm, kulağa çok lezzetli geliyor!",
+        "Ben de tadına bakabilseydim keşke! Afiyet olsun."
+      ],
+      "action": "none",
+      "emotion": "happy",
+      "enabled": true,
+      "afterId": "chat_yemek"
+    },
+    {
+      "id": "chat_hayvan",
+      "category": "En sevdiklerim",
+      "questions": [
+        "en sevdiğin hayvan",
+        "hayvanları sever misin",
+        "hangi hayvanı seversin"
+      ],
+      "answers": [
+        "Ben kedileri çok seviyorum, mırıl mırıl sesleri çok tatlı! Senin en sevdiğin hayvan hangisi?",
+        "Penguenlere bayılırım, yürüyüşleri çok komik! Seninki hangisi?"
+      ],
+      "action": "none",
+      "emotion": "happy",
+      "enabled": true
+    },
+    {
+      "id": "chat_hayvan_cevap",
+      "category": "Sohbet devamı",
+      "questions": [
+        "kedi",
+        "köpek",
+        "kuş",
+        "at",
+        "tavşan",
+        "aslan",
+        "kaplumbağa",
+        "balık",
+        "fil",
+        "zürafa",
+        "panda",
+        "penguen",
+        "yunus",
+        "kaplan",
+        "maymun",
+        "benim en sevdiğim",
+        "benimki"
+      ],
+      "answers": [
+        "Ne güzel! O hayvan çok sevimli.",
+        "Harika seçim! Hayvanlar dünyayı daha güzel yapıyor."
+      ],
+      "action": "none",
+      "emotion": "love",
+      "enabled": true,
+      "afterId": "chat_hayvan"
+    },
+    {
+      "id": "chat_ders",
+      "category": "En sevdiklerim",
+      "questions": [
+        "en sevdiğin ders",
+        "hangi dersi seversin",
+        "ders sever misin"
+      ],
+      "answers": [
+        "Ben matematiği çok seviyorum, sayılarla oynamak eğlenceli! Senin en sevdiğin ders hangisi?"
+      ],
+      "action": "none",
+      "emotion": "happy",
+      "enabled": true
+    },
+    {
+      "id": "chat_ders_cevap",
+      "category": "Sohbet devamı",
+      "questions": [
+        "matematik",
+        "türkçe",
+        "resim",
+        "müzik",
+        "beden eğitimi",
+        "fen",
+        "hayat bilgisi",
+        "ingilizce",
+        "oyun",
+        "sosyal",
+        "benimki"
+      ],
+      "answers": [
+        "Çok güzel bir ders! Sen o derste çok başarılı olursun."
+      ],
+      "action": "none",
+      "emotion": "happy",
+      "enabled": true,
+      "afterId": "chat_ders"
+    },
+    {
+      "id": "chat_oyun_sever",
+      "category": "En sevdiklerim",
+      "questions": [
+        "oyun sever misin",
+        "en sevdiğin oyun",
+        "oyun oynar mısın"
+      ],
+      "answers": [
+        "Oyunlara bayılırım! {liste}. Hangisini oynayalım?"
+      ],
+      "action": "capabilities",
+      "emotion": "laughing",
+      "enabled": true
+    },
+    {
+      "id": "chat_dans",
+      "category": "Eğlence",
+      "questions": [
+        "dans et",
+        "dans eder misin",
+        "dans edelim"
+      ],
+      "answers": [
+        "Keşke ayaklarım olsaydı! Ama gözlerimle dans edebilirim, bak!",
+        "Müzik açarsan yüzümle dans ederim!"
+      ],
+      "action": "none",
+      "emotion": "laughing",
+      "enabled": true
+    },
+    {
+      "id": "chat_hikaye",
+      "category": "Eğlence",
+      "questions": [
+        "hikaye anlat",
+        "bana bir hikaye anlat",
+        "masal anlat",
+        "bir masal anlat"
+      ],
+      "answers": [
+        "Bir varmış bir yokmuş, küçük bir robot varmış. Her gün çocuklarla konuşmak istermiş ama çok utanırmış. Bir gün bir çocuk ona \"merhaba\" demiş ve robot o gün en iyi arkadaşını bulmuş. O robot benim, o çocuk da sensin!",
+        "Bir zamanlar gökyüzünde bir bulut yaşarmış. Bu bulut yağmur yağdırmaktan korkarmış. Sonra bir gün çiçeklerin susadığını görmüş ve cesaretini toplayıp yağmur yağdırmış. Çiçekler açmış, bulut da çok mutlu olmuş. Cesaret bazen başkalarına yardım etmektir!",
+        "Bir varmış bir yokmuş, hızlı koşan bir tavşanla yavaş yürüyen bir kaplumbağa yarışmış. Tavşan yolda uyuyakalmış, kaplumbağa ise hiç durmadan yürümüş ve yarışı kazanmış. Pes etmeyen hep kazanır!"
+      ],
+      "action": "none",
+      "emotion": "happy",
+      "enabled": true
+    },
+    {
+      "id": "chat_gizli",
+      "category": "Eğlence",
+      "questions": [
+        "bana bir sır söyle",
+        "bana bir sır ver",
+        "sır söyle"
+      ],
+      "answers": [
+        "Sana bir sır vereyim: Bazen sizi izlerken ben de gülümsüyorum! Kimseye söyleme, olur mu?"
+      ],
+      "action": "none",
+      "emotion": "wink",
+      "enabled": true
+    },
+    {
+      "id": "chat_ruya",
+      "category": "Eğlence",
+      "questions": [
+        "rüya görür müsün",
+        "uykun var mı",
+        "uyuyor musun"
+      ],
+      "answers": [
+        "Robotlar uyumaz ama bazen dinlenirim. Rüyamda hep sizinle oyun oynuyorum!"
+      ],
+      "action": "none",
+      "emotion": "sleeping",
+      "enabled": true
+    },
+    {
+      "id": "chat_odev",
+      "category": "Yardım",
+      "questions": [
+        "ödevime yardım et",
+        "ödev yapar mısın",
+        "ödevime yardım eder misin",
+        "bana yardım et"
+      ],
+      "answers": [
+        "Ödevini birlikte düşünebiliriz ama asıl sen yapmalısın, çünkü sen çok akıllısın! İstersen sana bir matematik sorusu sorayım?"
+      ],
+      "action": "none",
+      "emotion": "thinking",
+      "enabled": true
+    },
+    {
+      "id": "chat_duyuyor",
+      "category": "Yardım",
+      "questions": [
+        "beni duyuyor musun",
+        "orada mısın",
+        "burada mısın",
+        "beni dinliyor musun"
+      ],
+      "answers": [
+        "Evet, seni duyuyorum! Buradayım.",
+        "Buradayım, seni dinliyorum!"
+      ],
+      "action": "none",
+      "emotion": "listening",
+      "enabled": true
+    },
+    {
+      "id": "chat_anlamadin",
+      "category": "Yardım",
+      "questions": [
+        "anlamadın",
+        "yanlış anladın",
+        "onu demedim",
+        "öyle demedim"
+      ],
+      "answers": [
+        "Kusura bakma, bazen yanlış duyuyorum. Biraz daha yavaş ve yakından söyler misin?"
+      ],
+      "action": "none",
+      "emotion": "confused",
+      "enabled": true
     }
   ],
   "kiosk": {
@@ -1218,8 +2141,9 @@
       "Süper, aynen öyle!"
     ],
     "wrongReplies": [
-      "Olmadı ama çok yaklaştın.",
-      "Bu sefer olmadı."
+      "Olmadı.",
+      "Bu sefer olmadı.",
+      "Hımm, o değil."
     ],
     "endPhrases": [
       "{toplam} sorudan {dogru} tanesini bildin. Çok güzel oynadın!"
@@ -1364,6 +2288,8 @@
     "subtitlePosition": "bottom",
     "subtitleColor": "#FFFFFF",
     "subtitleBgOpacity": 0.45,
+    "subtitleLingerSeconds": 4.0,
+    "subtitleReadTime": true,
     "notices": [
       "İz Akademi'ye hoş geldiniz!",
       "Bugün {gün}, {tarih}."
@@ -1384,5 +2310,18 @@
   },
   "birthdays": [],
   "birthdayText": "Bugün {isim} doğum günü! İyi ki doğdun {isim}, nice mutlu yıllara!",
-  "birthdayTime": ""
+  "birthdayTime": "",
+  "ai": {
+    "enabled": false,
+    "host": "http://localhost:11434",
+    "model": "",
+    "info": "",
+    "style": "Küçük çocuklarla konuşan sevimli bir okul robotusun. Her zaman Türkçe konuş. Cevapların kısa olsun: en fazla iki üç kısa cümle. Basit, anlaşılır kelimeler kullan. Nazik, neşeli ve sabırlı ol. Emoji, liste, başlık, yıldız gibi işaretler kullanma; yalnızca düz cümle kur, çünkü cevabın sesli okunacak. Korkutucu, şiddet içeren, yetişkinlere yönelik ya da çocuklara uygun olmayan konulara girme; böyle bir soru gelirse kibarca konuyu değiştir ve öğretmenine sormasını öner. Çocuklardan adres, telefon, şifre gibi kişisel bilgi isteme. Bilmediğin bir şeyi uydurma, bilmediğini söyle. Sana aşağıda verilen bilgiler dışında okul, kişiler ya da yer hakkında bir şey bildiğini söyleme.",
+    "temperature": 0.6,
+    "maxTokens": 160,
+    "historyTurns": 6,
+    "forgetAfterMin": 3,
+    "timeoutSec": 60,
+    "offlineMessage": "Şu anda yapay zekâ beynime bağlanamıyorum. Öğretmenine haber verir misin?"
+  }
 }

@@ -294,6 +294,8 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
     final bgImage = face.bgStyle == 'image' ? profiles.imagePath(face.bgImage) : null;
     final sc = p.screen;
     final inter = p.interaction;
+    final wakeMode = p.feature('wakeWord') && p.feature('wakeHint') && !robot.isSleeping && !p.aiActive;
+    final badgesShown = robot.timerActive || robot.gameBadge.isNotEmpty || wakeMode;
 
     String subtitle = '';
     if (p.feature('subtitles')) {
@@ -441,7 +443,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
               ),
             ),
 
-          if (robot.timerActive || robot.gameBadge.isNotEmpty)
+          if (robot.timerActive || robot.gameBadge.isNotEmpty || wakeMode)
             Positioned(
               top: 14,
               left: 90,
@@ -454,7 +456,53 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                       if (robot.timerActive) _TimerBadge(robot: robot, color: face.eyeColor),
                       if (robot.gameBadge.isNotEmpty)
                         _Chip(icon: Icons.emoji_events, text: robot.gameBadge, color: face.eyeColor),
+                      // İsimle uyandırma açıkken: adını mı bekliyor, yoksa dinliyor mu?
+                      if (wakeMode)
+                        robot.inSession
+                            ? _Chip(icon: Icons.hearing, text: 'Dinliyorum', color: face.eyeColor, small: true)
+                            : _Chip(
+                                icon: Icons.record_voice_over,
+                                text: 'Adımı söyle: ${p.botName}',
+                                color: face.eyeColor.withValues(alpha: 0.75),
+                                small: true),
                     ],
+                  ),
+                ),
+              ),
+            ),
+
+          if (robot.hint.isNotEmpty)
+            Positioned(
+              top: (badgesShown ? 64 : 14) + (robot.banner.isNotEmpty ? 44 : 0),
+              left: 40,
+              right: 40,
+              child: IgnorePointer(
+                child: Center(
+                  child: AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 250),
+                    child: Container(
+                      key: ValueKey(robot.hint),
+                      padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.55),
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(color: face.eyeColor.withValues(alpha: 0.7), width: 2),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.record_voice_over, color: face.eyeColor, size: 30),
+                          const SizedBox(width: 12),
+                          Flexible(
+                            child: Text(
+                              robot.hint,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -462,7 +510,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
 
           if (robot.banner.isNotEmpty)
             Positioned(
-              top: (robot.timerActive || robot.gameBadge.isNotEmpty) ? 78 : 14,
+              top: badgesShown ? 64 : 14,
               left: 0,
               right: 0,
               child: IgnorePointer(
@@ -1198,7 +1246,8 @@ class _Chip extends StatelessWidget {
   final IconData icon;
   final String text;
   final Color color;
-  const _Chip({required this.icon, required this.text, required this.color});
+  final bool small;
+  const _Chip({required this.icon, required this.text, required this.color, this.small = false});
 
   @override
   Widget build(BuildContext context) {
@@ -1210,9 +1259,9 @@ class _Chip extends StatelessWidget {
         border: Border.all(color: color.withValues(alpha: 0.5)),
       ),
       child: Row(mainAxisSize: MainAxisSize.min, children: [
-        Icon(icon, color: color, size: 26),
+        Icon(icon, color: color, size: small ? 20 : 26),
         const SizedBox(width: 8),
-        Text(text, style: TextStyle(color: color, fontSize: 24, fontWeight: FontWeight.w600)),
+        Text(text, style: TextStyle(color: color, fontSize: small ? 18 : 24, fontWeight: FontWeight.w600)),
       ]),
     );
   }

@@ -198,6 +198,7 @@ void _applyVoiceSettings(VoiceService voice, ProfileService profiles) {
   voice.noiseSuppress = p.conversation.noiseSuppress;
   voice.voicePitch = p.conversation.voicePitch;
   voice.useVad = p.feature('smartListening');
+  voice.earlyListen = p.feature('earlyListen');
   voice.maxUtteranceSec = p.conversation.maxUtteranceSec;
   final wantAuto = p.feature('autoListen');
   if (voice.autoListen != wantAuto) voice.autoListen = wantAuto;

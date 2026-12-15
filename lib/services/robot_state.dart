@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import '../models/face_config.dart';
 
@@ -57,7 +59,35 @@ class RobotState extends ChangeNotifier {
   bool get inSession => DateTime.now().isBefore(_sessionUntil);
 
   void openSession(int seconds) {
+    final wasIn = inSession;
     _sessionUntil = DateTime.now().add(Duration(seconds: seconds));
+    _sessionEndTimer?.cancel();
+    // Oturum bitince ekrandaki "Dinliyorum / Adımı söyle" göstergesi güncellensin.
+    _sessionEndTimer = Timer(Duration(seconds: seconds, milliseconds: 50), notifyListeners);
+    if (!wasIn) notifyListeners();
+  }
+
+  Timer? _sessionEndTimer;
+
+  // ---------- Ekranda kısa ipucu (ör. "Benimle konuşmak için önce adımı söyle") ----------
+  String _hint = '';
+  String get hint => _hint;
+  Timer? _hintTimer;
+  void showHint(String text, {Duration duration = const Duration(seconds: 6)}) {
+    _hint = text;
+    _hintTimer?.cancel();
+    _hintTimer = Timer(duration, () {
+      _hint = '';
+      notifyListeners();
+    });
+    notifyListeners();
+  }
+
+  void clearHint() {
+    if (_hint.isEmpty) return;
+    _hintTimer?.cancel();
+    _hint = '';
+    notifyListeners();
   }
 
   void markInteraction() {
