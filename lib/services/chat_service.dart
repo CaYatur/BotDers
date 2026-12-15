@@ -89,6 +89,16 @@ class ChatService extends ChangeNotifier {
 
   DateTime _lastAskRepeat = DateTime.fromMillisecondsSinceEpoch(0);
 
+  // "Bunu mu demek istedin?" diye sorulan ve cevap beklenen soru
+  QaItem? _confirmItem;
+  String _confirmHeard = '';
+  DateTime _confirmAt = DateTime.fromMillisecondsSinceEpoch(0);
+  static const _confirmWindow = Duration(seconds: 20);
+
+  /// Onay bekleniyor mu (test ve tanı için)?
+  bool get awaitingConfirm =>
+      _confirmItem != null && DateTime.now().difference(_confirmAt) < _confirmWindow;
+
   /// "Tekrar et" anlamına gelen sözler (oyun dışında da geçerli).
   static const List<String> repeatPhrases = [
     'tekrar et', 'tekrar eder misin', 'tekrar söyle', 'tekrar söyler misin', 'tekrarla',
@@ -240,6 +250,86 @@ class ChatService extends ChangeNotifier {
         threshold: threshold.toDouble());
   }
 
+  /// Soru-cevap listesinde tam eşleşmeyen ama yakın bir soru arar ("Bunu mu demek istedin?" için).
+  /// Eşik, eşleşme hassasiyetinin 0,15 altı (en az 0,5).
+  static QaMatch<QaItem>? findNearQa(BotProfile p, String input) {
+    if (TextMatcher.tokens(TextMatcher.dropFillers(TextMatcher.normalize(input))).isEmpty) return null;
+    final names = [...p.conversation.wakeWords, p.botName];
+    String strip(String t) {
+      final r = TextMatcher.stripWakeWord(t, names);
+      return (r == null || TextMatcher.normalize(r).length < 2) ? t : r;
+    }
+    final lower = math.max(0.5, p.conversation.matchThreshold - 0.15);
+    final m = bestMatch<QaItem>(strip(input), p.qa.where((q) => q.enabled && q.questions.isNotEmpty),
+        (q) => [for (final x in q.questions) strip(x)],
+        threshold: lower);
+    if (m == null || m.score >= p.conversation.matchThreshold) return null;
+    return m;
+  }
+
+  static const yesPhrases = [
+    'evet', 'evet evet', 'he', 'hee', 'hı hı', 'aynen', 'doğru', 'evet doğru', 'evet onu', 'onu',
+    'evet bunu', 'bunu', 'tabii', 'tabii ki', 'tamam', 'öyle', 'evet öyle', 'he onu', 'evet aynen', 'olur',
+  ];
+  static const noPhrases = [
+    'hayır', 'hayır hayır', 'yok', 'yoo', 'değil', 'hayır değil', 'onu değil', 'bunu değil', 'olmaz',
+    'yanlış', 'hiç değil', 'hayır onu değil', 'başka',
+  ];
+
+  /// Kısa bir "evet" cevabı mı?
+  static bool isYes(String input) => _shortMatch(input, yesPhrases);
+
+  /// Kısa bir "hayır" cevabı mı?
+  static bool isNo(String input) => _shortMatch(input, noPhrases);
+
+  static bool _shortMatch(String input, List<String> phrases) {
+    final n = TextMatcher.dropFillers(TextMatcher.normalize(input));
+    if (n.isEmpty || TextMatcher.tokens(n).length > 4) return false;
+    return bestMatch<String>(n, phrases, (w) => [w], threshold: 0.84) != null;
+  }
+
+  /// Onay beklerken gelen cevabı işler. İşlediyse true.
+  Future<bool> _handleConfirm(String original) async {
+    final item = _confirmItem;
+    if (item == null) return false;
+    final heard = _confirmHeard;
+    _confirmItem = null;
+    if (DateTime.now().difference(_confirmAt) >= _confirmWindow) return false;
+    if (isYes(original)) {
+      lastMatchInfo = 'Onaylandı: "${item.questions.first}"';
+      stats?.logAnswered(item.id);
+      await runQaItem(item);
+      return true;
+    }
+    if (isNo(original)) {
+      lastMatchInfo = 'Onaylanmadı';
+      stats?.logUnknown(heard);
+      await say(_profiles.pick(_p.conversation.didYouMeanNoReplies,
+              fallback: 'Tamam, bir daha başka sözlerle söyler misin?'),
+          emotion: Emotion.listening);
+      return true;
+    }
+    // Başka bir şey söylendi: yeni bir cümle gibi işlensin.
+    return false;
+  }
+
+  /// Yakın bir soru varsa "Bunu mu demek istedin?" diye sorar. Sorduysa true.
+  Future<bool> _tryDidYouMean(String original) async {
+    if (!_p.feature('qa') || !_p.feature('didYouMean')) return false;
+    final m = findNearQa(_p, original);
+    if (m == null) return false;
+    final question = m.matchedPhrase.trim().replaceAll(RegExp(r'[\s.,!?;:]+$'), '');
+    if (question.isEmpty) return false;
+    _confirmItem = m.item;
+    _confirmHeard = original;
+    _confirmAt = DateTime.now();
+    lastMatchInfo = 'Benzer: "$question" (%${(m.score * 100).round()}), onay soruldu';
+    _robot.openSession(math.max(_p.conversation.sessionSeconds, 20));
+    final phrase = _profiles.pick(_p.conversation.didYouMeanPhrases, fallback: 'Bunu mu demek istedin: {soru}?');
+    await say(phrase.replaceAll('{soru}', question), emotion: Emotion.thinking);
+    return true;
+  }
+
   /// "Tekrar et", "ne dedin" gibi bir istek mi?
   static bool isRepeatRequest(String input, {List<String> extra = const []}) {
     final n = TextMatcher.normalize(input);
@@ -350,6 +440,7 @@ class ChatService extends ChangeNotifier {
         break;
       case ChatState.idle:
       case ChatState.processingSchedule:
+        if (_confirmItem != null && await _handleConfirm(cleanedText)) break;
         await _handleIdleState(normalizedInput, cleanedText);
         break;
       case ChatState.waitingForName:
@@ -566,6 +657,12 @@ class ChatService extends ChangeNotifier {
         return;
       }
     }
+    // Tam eşleşme yok ama yakın bir soru var: cevap vermeden önce sor.
+    if (await _tryDidYouMean(original)) {
+      _pendingFragment = null;
+      return;
+    }
+
     _pendingFragment = original;
     _pendingFragmentAt = DateTime.now();
 

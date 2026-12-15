@@ -18,6 +18,7 @@ import 'services/stats_service.dart';
 import 'services/ambient_service.dart';
 import 'services/presence_service.dart';
 import 'services/schedule_link.dart';
+import 'services/stt_tuner.dart';
 import 'screens/home_screen.dart';
 import 'screens/model_setup_screen.dart';
 
@@ -72,10 +73,17 @@ void main() async {
     await storageService.setModelDefaultsVersion(ModelService.defaultsVersion);
   }
 
+  VoiceService.sttThreadsOverride = storageService.sttThreads;
   final voiceService = VoiceService(modelService);
   voiceService.ttsSpeed = storageService.ttsSpeed;
+  voiceService.micSource = storageService.micSource;
+  voiceService.micAutoGain = storageService.micAutoGain;
   _applyVoiceSettings(voiceService, profileService);
   await voiceService.init();
+
+  // Ses tanıma modelini tabletin hızına göre seç (ilk kez açılan modelde kısa bir hız testi).
+  final sttTuner = SttTuner(storageService, modelService, voiceService);
+  Future.delayed(const Duration(seconds: 20), sttTuner.maybeAutoTune);
 
   final robotState = RobotState();
   final musicService = MusicService(profileService, voiceService);
@@ -158,6 +166,7 @@ void main() async {
         ChangeNotifierProvider<StatsService>.value(value: statsService),
         ChangeNotifierProvider<PresenceService>.value(value: presenceService),
         ChangeNotifierProvider<AmbientService>.value(value: ambientService),
+        ChangeNotifierProvider<SttTuner>.value(value: sttTuner),
       ],
       child: BotDersApp(modelsReady: modelService.areModelsReady, keepTts: keepTts, keepStt: keepStt),
     ),
@@ -173,6 +182,8 @@ void _applyVoiceSettings(VoiceService voice, ProfileService profiles) {
   voice.maxListenSec = p.conversation.maxListenSec;
   voice.noiseSuppress = p.conversation.noiseSuppress;
   voice.voicePitch = p.conversation.voicePitch;
+  voice.useVad = p.feature('smartListening');
+  voice.maxUtteranceSec = p.conversation.maxUtteranceSec;
   final wantAuto = p.feature('autoListen');
   if (voice.autoListen != wantAuto) voice.autoListen = wantAuto;
 }

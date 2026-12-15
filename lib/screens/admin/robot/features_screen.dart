@@ -24,6 +24,8 @@ class FeaturesScreen extends StatelessWidget {
     'touchToTalk': Icons.touch_app,
     'clock': Icons.access_time,
     'remotePanel': Icons.wifi,
+    'smartListening': Icons.graphic_eq,
+    'didYouMean': Icons.question_answer,
   };
 
   @override

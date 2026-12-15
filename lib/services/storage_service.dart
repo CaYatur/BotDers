@@ -318,6 +318,32 @@ class StorageService extends ChangeNotifier {
     await _lessonTimes.put('activeSttModel', sttId);
   }
 
+  // ---- Ses tanıma ayarları (bu cihaza özel; profil dosyasına girmez) ----
+
+  /// Ses tanıma modelini tabletin hızına göre kendiliğinden seç.
+  bool get sttAutoPick => _lessonTimes.get('sttAutoPick', defaultValue: true) as bool;
+  Future<void> setSttAutoPick(bool v) async { await _lessonTimes.put('sttAutoPick', v); notifyListeners(); }
+
+  /// Bu süreden uzun süren ses tanıma "yavaş" sayılır (ms).
+  int get sttSlowLimitMs => (_lessonTimes.get('sttSlowLimitMs', defaultValue: 4500) as num).toInt();
+  Future<void> setSttSlowLimitMs(int v) async { await _lessonTimes.put('sttSlowLimitMs', v); notifyListeners(); }
+
+  /// Ses tanımanın çekirdek sayısı (0 = otomatik).
+  int get sttThreads => (_lessonTimes.get('sttThreads', defaultValue: 0) as num).toInt();
+  Future<void> setSttThreads(int v) async { await _lessonTimes.put('sttThreads', v); notifyListeners(); }
+
+  /// Bu tabletin mikrofon kaynağı (Android): voiceRecognition, mic, voiceCommunication, camcorder, unprocessed.
+  String get micSource => _lessonTimes.get('micSource', defaultValue: 'voiceRecognition') as String;
+  Future<void> setMicSource(String v) async { await _lessonTimes.put('micSource', v); notifyListeners(); }
+
+  /// Telefonun kendi otomatik ses yükseltmesi (bazı ucuz mikrofonlarda gürültüyü de büyütür).
+  bool get micAutoGain => _lessonTimes.get('micAutoGain', defaultValue: true) as bool;
+  Future<void> setMicAutoGain(bool v) async { await _lessonTimes.put('micAutoGain', v); notifyListeners(); }
+
+  /// Bir modelin bu cihazdaki hız testi sonucu (ms). Anahtar: "model@çekirdek".
+  int? sttBenchMs(String key) => (_lessonTimes.get('sttBench:$key') as num?)?.toInt();
+  Future<void> setSttBenchMs(String key, int ms) async { await _lessonTimes.put('sttBench:$key', ms); notifyListeners(); }
+
   // Mascot display preferences
   bool get mascotHeadOnly => _lessonTimes.get('mascotHeadOnly', defaultValue: false) as bool;
   Future<void> setMascotHeadOnly(bool value) async { await _lessonTimes.put('mascotHeadOnly', value); notifyListeners(); }
