@@ -456,8 +456,15 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                       if (robot.timerActive) _TimerBadge(robot: robot, color: face.eyeColor),
                       if (robot.gameBadge.isNotEmpty)
                         _Chip(icon: Icons.emoji_events, text: robot.gameBadge, color: face.eyeColor),
+                      // Ses modelleri açılırken henüz dinleyemez: bunu açıkça göster.
+                      if (voice.isLoadingModels)
+                        _Chip(
+                            icon: Icons.hourglass_top,
+                            text: 'Hazırlanıyorum, birazdan dinleyeceğim',
+                            color: face.eyeColor.withValues(alpha: 0.75),
+                            small: true)
                       // İsimle uyandırma açıkken: adını mı bekliyor, yoksa dinliyor mu?
-                      if (wakeMode)
+                      else if (wakeMode)
                         robot.inSession
                             ? _Chip(icon: Icons.hearing, text: 'Dinliyorum', color: face.eyeColor, small: true)
                             : _Chip(
@@ -1217,9 +1224,13 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
         statusText = '🔊 Konuşuyorum...';
         break;
       case VoiceState.idle:
-        statusText = voice.autoListen
-            ? '👂 Sürekli dinleme açık - konuşmaya başla!'
-            : 'Mikrofona dokun ve konuş!';
+        statusText = voice.isLoadingModels
+            ? '⏳ Ses modelleri hazırlanıyor, birazdan dinleyeceğim...'
+            : !voice.canListen
+                ? 'Ses tanıma modeli kurulu değil'
+                : voice.autoListen
+                    ? '👂 Sürekli dinleme açık - konuşmaya başla!'
+                    : 'Mikrofona dokun ve konuş!';
         break;
     }
 

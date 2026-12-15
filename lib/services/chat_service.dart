@@ -229,6 +229,9 @@ class ChatService extends ChangeNotifier {
 
   Future<void> greet() async {
     if (_robot.isSleeping) return;
+    // Açılışta selam ses modelleri açılınca söylensin (yoksa sessiz kalır ya da dinleme başlamaz).
+    await _voice.modelsReady;
+    if (_robot.isSleeping) return;
     if (!_p.feature('startupGreeting') || _p.conversation.greetings.isEmpty) {
       _lastBotMessage = '';
       notifyListeners();

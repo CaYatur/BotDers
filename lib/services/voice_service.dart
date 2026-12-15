@@ -263,6 +263,9 @@ class VoiceService extends ChangeNotifier {
       final loading = _initSherpa().whenComplete(() {
         _sherpaLoading = null;
         notifyListeners();
+        // Açılışta modeller arka planda yüklenirken dinleme başlatılamıyordu ve model hazır
+        // olunca kimse başlatmıyordu: ekrana dokunana kadar robot duymuyordu.
+        _scheduleAutoListen(delayMs: 300);
       });
       _sherpaLoading = loading;
       if (waitForModels) await loading;
