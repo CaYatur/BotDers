@@ -208,9 +208,10 @@ class SherpaWorker {
   SherpaWorker(this.role);
 
   /// [role]: 'tts', 'stt' ya da 'both'.
-  static Future<SherpaWorker?> start(SherpaPaths paths, {String role = 'both'}) async {
+  static Future<SherpaWorker?> start(SherpaPaths paths,
+      {String role = 'both', Duration timeout = const Duration(seconds: 90)}) async {
     final w = SherpaWorker(role);
-    final ok = await w._start(paths);
+    final ok = await w._start(paths, timeout);
     if (!ok) {
       w.dispose();
       return null;
@@ -218,7 +219,7 @@ class SherpaWorker {
     return w;
   }
 
-  Future<bool> _start(SherpaPaths paths) async {
+  Future<bool> _start(SherpaPaths paths, Duration timeout) async {
     final receive = ReceivePort();
     _receive = receive;
     final ready = Completer<bool>();
@@ -240,7 +241,7 @@ class SherpaWorker {
     try {
       _isolate = await Isolate.spawn(_entry, receive.sendPort,
           debugName: 'sherpa_$role', onExit: _exitPort!.sendPort, onError: _errorPort!.sendPort);
-      return await ready.future.timeout(const Duration(seconds: 90), onTimeout: () => false);
+      return await ready.future.timeout(timeout, onTimeout: () => false);
     } catch (e) {
       debugPrint('Sherpa işçisi başlatılamadı: $e');
       return false;

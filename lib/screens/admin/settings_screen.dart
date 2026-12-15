@@ -367,6 +367,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
+  static String _sttName(String id) => ModelService.availableSttModels
+      .firstWhere((m) => m.id == id, orElse: () => ModelService.availableSttModels.first)
+      .name;
+
   static const _micSourceNames = {
     'voiceRecognition': 'Ses tanıma (önerilen)',
     'mic': 'Düz mikrofon',
@@ -429,6 +433,31 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 'Son konuşma: ${(voice.lastSttAudioMs / 1000).toStringAsFixed(1)} sn ses, '
                 '${(voice.lastSttMs! / 1000).toStringAsFixed(1)} sn\'de tanındı.',
                 style: const TextStyle(fontSize: 12, color: Colors.grey),
+              ),
+            if (storage.sttAvoid.isNotEmpty || voice.sttFallbackFrom != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Row(
+                  children: [
+                    const Icon(Icons.warning_amber, size: 18, color: Colors.orange),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        '${{...storage.sttAvoid, if (voice.sttFallbackFrom != null) voice.sttFallbackFrom!}.map(_sttName).join(', ')} '
+                        'bu cihazda açılamadı (bellek yetmedi), yerine daha hafif model kullanılıyor.',
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ),
+                    if (storage.sttAvoid.isNotEmpty)
+                      TextButton(
+                        onPressed: () {
+                          storage.setSttAvoid({});
+                          models.avoidStt = {};
+                        },
+                        child: const Text('Yeniden dene'),
+                      ),
+                  ],
+                ),
               ),
             if (tuner.status.isNotEmpty)
               Padding(

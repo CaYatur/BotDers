@@ -34,6 +34,12 @@ void main() {
     expect(ModelService.recommendedSttFor(3300), 'whisper-turbo');
     expect(ModelService.recommendedSttFor(2000), 'whisper-small');
     expect(ModelService.recommendedSttFor(null), 'whisper-turbo');
+  });
+
+  test('tablette Turbo yalnızca 6 GB ve üstü bellekte önerilir', () {
+    expect(ModelService.recommendedSttFor(3700, mobile: true), 'whisper-small');
+    expect(ModelService.recommendedSttFor(5600, mobile: true), 'whisper-turbo');
+    expect(ModelService.recommendedSttFor(null, mobile: true), 'whisper-small');
     expect(ModelService.sttPreference.first, 'whisper-turbo');
     expect(ModelService.ttsPreference.first, 'tr_TR-dfki-medium');
   });
