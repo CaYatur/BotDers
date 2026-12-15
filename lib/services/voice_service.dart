@@ -207,14 +207,29 @@ class VoiceService extends ChangeNotifier {
     return _mouthEnvelope[idx];
   }
 
-  Future<void> init() async {
+  /// Modeller arka planda açılırken tamamlanacak iş (açılış ekranı beklemesin diye).
+  Future<void>? _sherpaLoading;
+
+  /// Ses modelleri şu an açılıyor mu (ekranda bilgi göstermek için).
+  bool get isLoadingModels => _sherpaLoading != null;
+
+  /// Ses modellerinin açılması bitince tamamlanır.
+  Future<void> get modelsReady => _sherpaLoading ?? Future<void>.value();
+
+  /// [waitForModels] false ise ses modelleri arka planda açılır; uygulama ekranı hemen gelir.
+  Future<void> init({bool waitForModels = true}) async {
     if (_isInitialized) return;
 
     final tempDir = await getTemporaryDirectory();
     _tempDir = tempDir.path;
 
     if (_modelService.areModelsReady) {
-      await _initSherpa();
+      final loading = _initSherpa().whenComplete(() {
+        _sherpaLoading = null;
+        notifyListeners();
+      });
+      _sherpaLoading = loading;
+      if (waitForModels) await loading;
     }
     await _initVad();
 
@@ -310,16 +325,41 @@ class VoiceService extends ChangeNotifier {
     // Önce modelleri arka plandaki işçilerde açmayı dene (yüz animasyonu donmasın diye).
     // Konuşma ve dinleme ayrı işçilerde: uzun bir ses tanıma konuşmayı bekletmez.
     if (!kIsWeb) {
-      final results = await Future.wait([
-        paths.withTts ? SherpaWorker.start(paths, role: 'tts') : Future<SherpaWorker?>.value(null),
-        paths.withStt ? SherpaWorker.start(paths, role: 'stt') : Future<SherpaWorker?>.value(null),
-      ]);
-      _ttsWorker = results[0];
-      _sttWorker = results[1];
+      if (paths.withStt) await writeSttLoadMarker(_modelService.activeSttId);
+      final ttsStart =
+          paths.withTts ? SherpaWorker.start(paths, role: 'tts') : Future<SherpaWorker?>.value(null);
+      final sttStart = paths.withStt
+          ? SherpaWorker.start(paths, role: 'stt', timeout: _sttLoadTimeout)
+          : Future<SherpaWorker?>.value(null);
+      // Konuşma sesi küçük ve hızlı açılır; ses tanımayı beklemeden kullanılabilsin.
+      _ttsWorker = await ttsStart;
+      if (_ttsWorker?.hasTts == true) {
+        _useSherpa = true;
+        notifyListeners();
+      }
+      _sttWorker = await sttStart;
       debugPrint('Sherpa işçileri (TTS: ${_ttsWorker?.hasTts}, STT: ${_sttWorker?.hasStt})');
+
+      // Tablette büyük model açılamadıysa ana iş parçacığında bir daha denemek ekranı dondurur
+      // ve yarım kalan ilk denemeyle birlikte belleği iki katına çıkarıp uygulamayı çökertir.
+      // Bunun yerine indirilmiş daha hafif bir modeli arka planda dene.
+      if (paths.withStt && _sttWorker?.hasStt != true && _isMobile) {
+        _sttWorker?.dispose();
+        _sttWorker = null;
+        final lighter = _lighterDownloadedStt(_modelService.activeSttId);
+        if (lighter != null) {
+          debugPrint('${_modelService.activeSttId} açılamadı; $lighter deneniyor');
+          sttFallbackFrom = _modelService.activeSttId;
+          _modelService.setActiveStt(lighter);
+          await writeSttLoadMarker(lighter);
+          _sttWorker = await SherpaWorker.start(_paths(), role: 'stt', timeout: _sttLoadTimeout);
+        }
+      }
+      await clearSttLoadMarker();
     }
 
-    // İşçi açılamadıysa eski yöntem: ana iş parçacığında.
+    // İşçi açılamadıysa eski yöntem: ana iş parçacığında. Tablette yalnızca konuşma sesi
+    // (küçük model) için; ses tanıma modeli ana iş parçacığında açılmaz.
     if (paths.withTts && _ttsWorker?.hasTts != true) {
       try {
         _sherpaTts = paths.createTts();
@@ -328,9 +368,9 @@ class VoiceService extends ChangeNotifier {
         _sherpaTts = null;
       }
     }
-    if (paths.withStt && _sttWorker?.hasStt != true) {
+    if (paths.withStt && _sttWorker?.hasStt != true && !_isMobile) {
       try {
-        _sherpaRecognizer = paths.createRecognizer();
+        _sherpaRecognizer = _paths().createRecognizer();
       } catch (e) {
         debugPrint('Sherpa STT init error: $e');
         _sherpaRecognizer = null;
@@ -338,6 +378,67 @@ class VoiceService extends ChangeNotifier {
     }
     _useSherpa = canSpeak || canListen;
     debugPrint('Using sherpa_onnx: $_useSherpa (TTS: $canSpeak, STT: $canListen)');
+  }
+
+  static bool get _isMobile => Platform.isAndroid || Platform.isIOS;
+
+  /// Ses tanıma modelinin açılması için beklenen en uzun süre. Zayıf tabletlerde büyük
+  /// modelin açılması bir dakikayı geçebilir; erken vazgeçmek ikinci bir yükleme başlatır.
+  static Duration get _sttLoadTimeout =>
+      _isMobile ? const Duration(minutes: 4) : const Duration(seconds: 90);
+
+  /// Açılamayıp yerine daha hafif model kullanılan ses tanıma modeli (ayarlarda gösterilir).
+  String? sttFallbackFrom;
+
+  /// [current]'ten daha hafif ve indirilmiş ilk ses tanıma modeli.
+  String? _lighterDownloadedStt(String current) {
+    const order = ModelService.sttPreference;
+    final i = order.indexOf(current);
+    if (i < 0) return null;
+    for (final id in order.skip(i + 1)) {
+      final m = ModelService.availableSttModels.where((x) => x.id == id);
+      if (m.isNotEmpty && _modelService.isSttModelDownloaded(m.first)) return id;
+    }
+    return null;
+  }
+
+  /// Ses tanıma modeli açılırken uygulama kapanırsa (bellek yetmedi) bir sonraki açılışta
+  /// anlaşılsın diye açmadan önce bırakılan işaret.
+  static Future<File?> _sttMarkerFile() async {
+    if (kIsWeb) return null;
+    try {
+      final dir = await getApplicationSupportDirectory();
+      return File('${dir.path}${Platform.pathSeparator}stt_loading.txt');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> writeSttLoadMarker(String modelId) async {
+    try {
+      await (await _sttMarkerFile())?.writeAsString(modelId, flush: true);
+    } catch (_) {}
+  }
+
+  static Future<void> clearSttLoadMarker() async {
+    try {
+      final f = await _sttMarkerFile();
+      if (f != null && f.existsSync()) await f.delete();
+    } catch (_) {}
+  }
+
+  /// Önceki açılışta ses tanıma modeli açılırken uygulama kapandıysa o modelin kimliği.
+  /// Okunduktan sonra işaret silinir.
+  static Future<String?> takeSttCrashMarker() async {
+    try {
+      final f = await _sttMarkerFile();
+      if (f == null || !f.existsSync()) return null;
+      final id = (await f.readAsString()).trim();
+      await f.delete();
+      return id.isEmpty ? null : id;
+    } catch (_) {
+      return null;
+    }
   }
 
   /// Ses tanımanın çekirdek sayısı için elle seçilen değer (0 = otomatik).
@@ -414,7 +515,7 @@ class VoiceService extends ChangeNotifier {
       _sttWorker = null;
       final paths = _paths();
       if (!paths.withStt) return false;
-      _sttWorker = await SherpaWorker.start(paths, role: 'stt');
+      _sttWorker = await SherpaWorker.start(paths, role: 'stt', timeout: _sttLoadTimeout);
       return canListen;
     } finally {
       _restartingStt = false;
@@ -422,6 +523,9 @@ class VoiceService extends ChangeNotifier {
   }
 
   Future<void> reinitialize() async {
+    // Önceki açılış bitmeden yenisini başlatmak iki modeli aynı anda belleğe alır.
+    final pending = _sherpaLoading;
+    if (pending != null) await pending;
     _isInitialized = false;
     _useSherpa = false;
     _ttsWorker?.dispose();

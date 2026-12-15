@@ -51,6 +51,19 @@ void main() async {
   final modelService = ModelService();
   await modelService.init();
   modelService.onSelectionChanged = (tts, stt) => storageService.saveModelSelection(tts, stt);
+
+  // Önceki açılışta ses tanıma modeli açılırken uygulama kapandıysa (çoğunlukla bellek yetmedi)
+  // o modeli bu cihazda bir daha kendiliğinden seçme; bir alt modele geç.
+  final crashedStt = await VoiceService.takeSttCrashMarker();
+  if (crashedStt != null && SttTuner.lighterThan(crashedStt) != null) {
+    await storageService.setSttAvoid({...storageService.sttAvoid, crashedStt});
+    if (storageService.savedSttModel == crashedStt) {
+      await storageService.saveModelSelection(storageService.savedTtsModel ?? ModelService.recommendedTtsId,
+          SttTuner.lighterThan(crashedStt)!);
+    }
+    debugPrint('$crashedStt açılırken uygulama kapanmış; bu cihazda daha hafif modele geçiliyor');
+  }
+  modelService.avoidStt = storageService.sttAvoid;
   modelService.restoreSelection(
       ttsId: storageService.savedTtsModel, sttId: storageService.savedSttModel);
 
@@ -79,11 +92,13 @@ void main() async {
   voiceService.micSource = storageService.micSource;
   voiceService.micAutoGain = storageService.micAutoGain;
   _applyVoiceSettings(voiceService, profileService);
-  await voiceService.init();
+  // Ses modelleri arka planda açılır: büyük model yüklenirken ekran beyaz kalıp donmasın.
+  await voiceService.init(waitForModels: false);
 
   // Ses tanıma modelini tabletin hızına göre seç (ilk kez açılan modelde kısa bir hız testi).
   final sttTuner = SttTuner(storageService, modelService, voiceService);
-  Future.delayed(const Duration(seconds: 20), sttTuner.maybeAutoTune);
+  voiceService.modelsReady
+      .then((_) => Future.delayed(const Duration(seconds: 20), sttTuner.maybeAutoTune));
 
   final robotState = RobotState();
   final musicService = MusicService(profileService, voiceService);
@@ -226,12 +241,26 @@ class _SetupWrapperState extends State<_SetupWrapper> {
 
   @override
   Widget build(BuildContext context) {
+    if (_leaving) {
+      return const Scaffold(
+        body: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              CircularProgressIndicator(),
+              SizedBox(height: 16),
+              Text('Ses modelleri açılıyor, bu biraz sürebilir…', style: TextStyle(fontSize: 18)),
+            ],
+          ),
+        ),
+      );
+    }
     return ModelSetupScreen(
       keepTts: widget.keepTts,
       keepStt: widget.keepStt,
       onComplete: () async {
         if (_leaving) return;
-        _leaving = true;
+        setState(() => _leaving = true);
         final voiceService = context.read<VoiceService>();
         final navigator = Navigator.of(context);
         await voiceService.reinitialize();

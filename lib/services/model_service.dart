@@ -322,7 +322,7 @@ class ModelService extends ChangeNotifier {
     SttModelOption(
       id: 'whisper-small',
       name: 'Whisper Small',
-      description: 'İyi Türkçe anlama, orta hız (~540 MB). Belleği az tabletler için.',
+      description: 'İyi Türkçe anlama, orta hız (~540 MB). Tabletler için önerilir.',
       files: {
         'small-encoder.int8.onnx': 'https://huggingface.co/csukuangfj/sherpa-onnx-whisper-small/resolve/main/small-encoder.int8.onnx',
         'small-decoder.int8.onnx': 'https://huggingface.co/csukuangfj/sherpa-onnx-whisper-small/resolve/main/small-decoder.int8.onnx',
@@ -336,7 +336,7 @@ class ModelService extends ChangeNotifier {
     SttModelOption(
       id: 'whisper-turbo',
       name: 'Whisper Turbo',
-      description: 'En iyi Türkçe anlama; gürültüde ve çocuk sesinde daha sağlam (~1 GB, en az 4 GB bellek)',
+      description: 'En iyi Türkçe anlama; gürültüde ve çocuk sesinde daha sağlam (~1 GB; bilgisayarda en az 4 GB, tablette en az 6 GB bellek)',
       files: {
         'turbo-encoder.int8.onnx': 'https://huggingface.co/csukuangfj/sherpa-onnx-whisper-turbo/resolve/main/turbo-encoder.int8.onnx',
         'turbo-decoder.int8.onnx': 'https://huggingface.co/csukuangfj/sherpa-onnx-whisper-turbo/resolve/main/turbo-decoder.int8.onnx',
@@ -361,8 +361,13 @@ class ModelService extends ChangeNotifier {
   /// Belleği az cihazlar için ses tanıma.
   static const String lightSttId = 'whisper-small';
 
-  /// Turbo için gereken en az toplam bellek (MB). "4 GB" tabletler ~3.6 GB gösterir.
+  /// Turbo için gereken en az toplam bellek (MB). "4 GB" bilgisayarlar ~3.6 GB gösterir.
   static const int turboMinRamMb = 3300;
+
+  /// Tablet ve telefonlarda Turbo için gereken en az toplam bellek (MB). Turbo açılırken
+  /// ~1,5 GB yer kaplar; 4 GB'lık tabletlerde Android uygulamayı kapatabiliyor. "6 GB"
+  /// cihazlar ~5,6 GB gösterir.
+  static const int turboMinRamMbMobile = 5500;
 
   static const List<String> ttsPreference = [
     'tr_TR-dfki-medium',
@@ -397,11 +402,14 @@ class ModelService extends ChangeNotifier {
   }
 
   /// Bu cihaz için önerilen ses tanıma modeli.
-  static String recommendedSttFor(int? ramMb) =>
-      (ramMb == null || ramMb >= turboMinRamMb) ? bestSttId : lightSttId;
+  static String recommendedSttFor(int? ramMb, {bool mobile = false}) {
+    if (ramMb == null) return mobile ? lightSttId : bestSttId;
+    return ramMb >= (mobile ? turboMinRamMbMobile : turboMinRamMb) ? bestSttId : lightSttId;
+  }
 
   static String? _recommendedSttCache;
-  static String get recommendedSttId => _recommendedSttCache ??= recommendedSttFor(deviceRamMb());
+  static String get recommendedSttId => _recommendedSttCache ??=
+      recommendedSttFor(deviceRamMb(), mobile: Platform.isAndroid || Platform.isIOS);
 
   // Active model IDs
   String _activeTtsId = recommendedTtsId;
@@ -466,6 +474,10 @@ class ModelService extends ChangeNotifier {
   /// Kaydedilmiş seçimi geri yükler. Seçili model silinmiş ya da hiç indirilmemişse
   /// indirilmiş olanlardan en iyisini kendiliğinden etkinleştirir; böylece model yüklüyken
   /// uygulama sessiz kalmaz ve kurulum ekranı boşuna açılmaz.
+  /// Bu cihazda açılırken uygulamayı kapatan ses tanıma modelleri. Kendiliğinden seçilmezler;
+  /// ayarlardan elle seçilebilirler.
+  Set<String> avoidStt = {};
+
   void restoreSelection({String? ttsId, String? sttId}) {
     if (ttsId != null && availableTtsModels.any((m) => m.id == ttsId)) _activeTtsId = ttsId;
     if (sttId != null && availableSttModels.any((m) => m.id == sttId)) _activeSttId = sttId;
@@ -478,9 +490,10 @@ class ModelService extends ChangeNotifier {
     );
     _activeSttId = pickUsableId(
       current: _activeSttId,
-      recommended: recommendedSttId,
+      recommended: avoidStt.contains(recommendedSttId) ? lightSttId : recommendedSttId,
       preference: sttPreference,
-      isDownloaded: (id) => isSttModelDownloaded(availableSttModels.firstWhere((m) => m.id == id)),
+      isDownloaded: (id) =>
+          !avoidStt.contains(id) && isSttModelDownloaded(availableSttModels.firstWhere((m) => m.id == id)),
     );
     if ('$_activeTtsId|$_activeSttId' != before) onSelectionChanged?.call(_activeTtsId, _activeSttId);
   }
@@ -839,19 +852,30 @@ class ModelService extends ChangeNotifier {
     // "kurulu" sanılıp bozuk modelle robotun hiç duymamasına yol açmasın.
     final part = File('${file.path}.part');
     final sink = part.openWrite();
-    try {
-      await for (final chunk in response) {
-        sink.add(chunk);
-        bytesReceived += chunk.length;
+    // addStream ağdan okumayı diskin yazma hızına göre bekletir; ağ diskten hızlıysa
+    // indirilen parçalar bellekte birikip büyük modelde uygulamayı çökertmesin.
+    // İlerleme ekranı da saniyede en fazla birkaç kez yenilenir.
+    var lastNotify = DateTime.fromMillisecondsSinceEpoch(0);
+    void report({bool force = false}) {
+      final now = DateTime.now();
+      if (!force && now.difference(lastNotify) < const Duration(milliseconds: 250)) return;
+      lastNotify = now;
+      _currentProgress = ModelDownloadProgress(
+        modelName: modelName,
+        fileName: fileName,
+        bytesReceived: bytesReceived,
+        totalBytes: totalBytes,
+      );
+      notifyListeners();
+    }
 
-        _currentProgress = ModelDownloadProgress(
-          modelName: modelName,
-          fileName: fileName,
-          bytesReceived: bytesReceived,
-          totalBytes: totalBytes,
-        );
-        notifyListeners();
-      }
+    try {
+      await sink.addStream(response.map((chunk) {
+        bytesReceived += chunk.length;
+        report();
+        return chunk;
+      }));
+      report(force: true);
     } finally {
       await sink.close();
     }

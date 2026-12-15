@@ -332,6 +332,14 @@ class StorageService extends ChangeNotifier {
   int get sttThreads => (_lessonTimes.get('sttThreads', defaultValue: 0) as num).toInt();
   Future<void> setSttThreads(int v) async { await _lessonTimes.put('sttThreads', v); notifyListeners(); }
 
+  /// Bu cihazda açılırken uygulamayı kapatan ses tanıma modelleri.
+  Set<String> get sttAvoid =>
+      ((_lessonTimes.get('sttAvoid', defaultValue: const <String>[]) as List).cast<String>()).toSet();
+  Future<void> setSttAvoid(Set<String> v) async {
+    await _lessonTimes.put('sttAvoid', v.toList());
+    notifyListeners();
+  }
+
   /// Bu tabletin mikrofon kaynağı (Android): voiceRecognition, mic, voiceCommunication, camcorder, unprocessed.
   String get micSource => _lessonTimes.get('micSource', defaultValue: 'voiceRecognition') as String;
   Future<void> setMicSource(String v) async { await _lessonTimes.put('micSource', v); notifyListeners(); }
