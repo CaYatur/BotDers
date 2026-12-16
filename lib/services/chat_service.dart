@@ -12,6 +12,7 @@ import 'robot_state.dart';
 import 'storage_service.dart';
 import 'schedule_service.dart';
 import 'stats_service.dart';
+import 'system_stt.dart';
 import 'text_matcher.dart';
 import 'voice_service.dart';
 
@@ -157,6 +158,18 @@ class ChatService extends ChangeNotifier {
   void init() {
     _voice.onResult = _handleVoiceResult;
     _voice.onUnclear = _handleUnclear;
+    // Android tanıması birkaç olası cümle verir: ad bekleniyorsa adı geçeni, sayı
+    // bekleniyorsa sayı olanı seç (en yakın eşleşme ilkesi).
+    _voice.pickAlternative = (alts) {
+      final wantWake =
+          _p.feature('wakeWord') && !_robot.inSession && _chatState == ChatState.idle;
+      return chooseSttAlternative(
+        alts,
+        wakeNames: wantWake ? wakeNames(_p) : null,
+        wakeAliases: _p.conversation.wakeAliases,
+        wantNumber: _chatState == ChatState.guess,
+      );
+    };
     _sessionTimer = Timer.periodic(const Duration(seconds: 2), (_) {
       _checkSessionTimeout();
       _checkQuizTimeout();

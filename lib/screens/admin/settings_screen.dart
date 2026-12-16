@@ -7,6 +7,8 @@ import '../../services/profile_service.dart';
 import '../../services/model_service.dart';
 import '../../services/voice_service.dart';
 import '../../services/stt_tuner.dart';
+import '../../services/system_stt.dart';
+import '../../widgets/mic_status_panel.dart';
 import '../model_setup_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -419,7 +421,80 @@ class _SettingsScreenState extends State<SettingsScreen> {
               style: TextStyle(fontSize: 12, color: Colors.grey),
             ),
             const SizedBox(height: 12),
-            const Text('Ses tanıma hızı', style: grey),
+            const Text('Ses tanıma motoru', style: grey),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Şu an: ${SttEngines.label(voice.activeEngine)} (${voice.engineChoice.reason})',
+                    style: const TextStyle(fontSize: 13),
+                  ),
+                ),
+                DropdownButton<String>(
+                  value: SttEngines.all.contains(storage.sttEngine) ? storage.sttEngine : SttEngines.auto,
+                  items: [
+                    for (final e in SttEngines.all)
+                      if (e != SttEngines.system || Platform.isAndroid)
+                        DropdownMenuItem(value: e, child: Text(SttEngines.label(e), style: const TextStyle(fontSize: 13))),
+                  ],
+                  onChanged: (v) async {
+                    if (v == null || v == storage.sttEngine) return;
+                    await storage.setSttEngine(v);
+                    if (v == SttEngines.seda && !models.isSedaReady) await models.downloadSeda();
+                    await voice.switchEngine(v);
+                  },
+                ),
+              ],
+            ),
+            if (Platform.isAndroid)
+              Text('Android ses tanıma: ${voice.sysInfo.description}',
+                  style: const TextStyle(fontSize: 12, color: Colors.grey)),
+            Text(
+              models.isSedaReady
+                  ? 'Hafif model (Seda) indirilmiş.'
+                  : 'Hafif model (Seda) indirilmemiş; Android ses tanıma yoksa ya da internet yoksa gerekir.',
+              style: const TextStyle(fontSize: 12, color: Colors.grey),
+            ),
+            if (!models.isSedaReady)
+              TextButton.icon(
+                icon: const Icon(Icons.download, size: 18),
+                label: Text('Seda\'yı indir (${ModelService.sedaModel.sizeMb} MB)'),
+                onPressed: models.isDownloading
+                    ? null
+                    : () async {
+                        if (await models.downloadSeda()) {
+                          voice.decideEngine();
+                          if (voice.activeEngine == SttEngines.seda) await voice.reinitialize();
+                        }
+                      },
+              ),
+            if (Platform.isAndroid) ...[
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Android tanımasında internetsiz çalışmayı tercih et'),
+                subtitle: const Text(
+                    'Google uygulamasında Türkçe çevrimdışı konuşma paketi indirilmişse internet olmadan da tanır. '
+                    'Paket yoksa açık bırakmak tanımayı bozabilir.'),
+                value: storage.sysSttPreferOffline,
+                onChanged: (v) async {
+                  await storage.setSysSttPreferOffline(v);
+                  voice.sysPreferOffline = v;
+                },
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Dinlemeye başlarken çıkan bip sesini kıs'),
+                value: storage.sysSttMuteBeep,
+                onChanged: (v) async {
+                  await storage.setSysSttMuteBeep(v);
+                  voice.sysMuteBeep = v;
+                },
+              ),
+            ],
+            const SizedBox(height: 8),
+            MicStatusPanel(voice: voice),
+            const SizedBox(height: 12),
+            const Text('Ses tanıma hızı (Whisper)', style: grey),
             const SizedBox(height: 4),
             Text(
               bench == null
@@ -532,6 +607,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     onChanged: (v) async {
                       if (v == null) return;
                       await storage.setMicSource(v);
+                      await storage.setMicCfgIndex(0);
                       voice.micSource = v;
                     },
                   ),
@@ -545,6 +621,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 value: storage.micAutoGain,
                 onChanged: (v) async {
                   await storage.setMicAutoGain(v);
+                  await storage.setMicCfgIndex(0);
                   voice.micAutoGain = v;
                 },
               ),

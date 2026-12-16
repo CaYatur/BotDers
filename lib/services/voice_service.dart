@@ -12,6 +12,8 @@ import 'vad_worker.dart';
 import 'audio_prep.dart';
 import 'echo_gate.dart';
 import 'heard_log.dart';
+import 'mic_capture.dart';
+import 'system_stt.dart';
 import 'sherpa_worker.dart';
 import 'wav_encoder.dart';
 import 'text_matcher.dart';
@@ -36,7 +38,74 @@ class VoiceService extends ChangeNotifier {
   bool _useSherpa = false;
   bool get useSherpa => _useSherpa;
 
-  bool get canListen => _sttWorker?.hasStt == true || _sherpaRecognizer != null;
+  bool get canListen {
+    switch (engineChoice.engine) {
+      case SttEngines.system:
+        return sysInfo.available;
+      default:
+        return _sttWorker?.hasStt == true || _sherpaRecognizer != null;
+    }
+  }
+
+  // ---- Ses tanıma motoru ----
+  final SystemStt _sys = SystemStt();
+
+  /// Android ses tanıma hizmetinin durumu (açılışta okunur).
+  SystemSttInfo sysInfo = const SystemSttInfo(available: false);
+
+  /// Ayarlardaki motor seçimi (cihaza özel): otomatik, whisper, system, seda.
+  String sttEngineSetting = SttEngines.auto;
+
+  /// Whisper bu cihazda hız testinde yavaş kaldı (otomatikte hafif motora geçilir).
+  bool whisperSlow = false;
+
+  /// Android ses tanımada çevrimdışı tanıma tercih edilsin (dil paketi indirilmişse).
+  bool sysPreferOffline = false;
+
+  /// Android ses tanımanın bip sesini kıs.
+  bool sysMuteBeep = true;
+
+  /// Seçilen motor ve nedeni.
+  SttEngineChoice engineChoice = const SttEngineChoice(SttEngines.whisper, '');
+  String get activeEngine => engineChoice.engine;
+  bool get usingSystemStt => activeEngine == SttEngines.system;
+
+  /// Motor değişti (ör. internet yok diye) bilgisi: ayarlarda ve son duyulanlarda gösterilir.
+  String engineNote = '';
+
+  /// Tanıyıcının seçeneklerinden birini seçer (ad, sayı vb. bekleniyorsa onu içereni).
+  String Function(List<String> alternatives)? pickAlternative;
+
+  bool _sysActive = false;
+  DateTime? _sysStartAt;
+  int _sysQuickQuiet = 0;
+  String? _forcedEngine;
+  String _forcedReason = '';
+  bool _sysReady = false;
+  int _sysErrors = 0;
+  int _sysNetErrors = 0;
+  Timer? _sysWatchdog;
+  DateTime? _sysEndAt;
+
+  /// Mikrofonun tanı bilgisi (yönetim ekranında gösterilir).
+  final MicDiag micDiag = MicDiag();
+  int _micCfgIndex = 0;
+  int get micConfigIndex => _micCfgIndex;
+  set micConfigIndex(int i) => _micCfgIndex = i < 0 ? 0 : i;
+
+  /// Çalışan mikrofon ayarı değişti (cihaza kaydedilsin diye).
+  void Function(int index)? onMicConfigChanged;
+  List<MicConfig> get micConfigs => MicConfig.fallbacks(micSource, micAutoGain);
+  MicConfig get micConfig {
+    final list = micConfigs;
+    return list[_micCfgIndex.clamp(0, list.length - 1)];
+  }
+
+  Resampler16k? _resampler;
+  DateTime? _streamStartAt;
+  Timer? _captureTimer;
+  Timer? _captureRetry;
+  bool _captureOk = false;
   bool get canSpeak => _ttsWorker?.hasTts == true || _sherpaTts != null;
 
   // Sürekli dinleme: konuşma bitince kendiliğinden tekrar dinler.
@@ -82,10 +151,24 @@ class VoiceService extends ChangeNotifier {
   bool noiseSuppress = false;
 
   /// Android mikrofon kaynağı (cihaza özel ayar). Varsayılan, ses tanıma için ayarlanmış yoldur.
-  String micSource = 'voiceRecognition';
+  String _micSource = 'voiceRecognition';
+  String get micSource => _micSource;
+  set micSource(String v) {
+    if (v == _micSource) return;
+    _micSource = v;
+    _micCfgIndex = 0;
+    _captureOk = false;
+  }
 
   /// Telefonun kendi otomatik ses yükseltmesi.
-  bool micAutoGain = true;
+  bool _micAutoGain = true;
+  bool get micAutoGain => _micAutoGain;
+  set micAutoGain(bool v) {
+    if (v == _micAutoGain) return;
+    _micAutoGain = v;
+    _micCfgIndex = 0;
+    _captureOk = false;
+  }
 
   static const micSources = ['voiceRecognition', 'mic', 'voiceCommunication', 'camcorder', 'unprocessed'];
 
@@ -182,7 +265,7 @@ class VoiceService extends ChangeNotifier {
   DateTime _lastTtsRestart = DateTime.fromMillisecondsSinceEpoch(0);
   DateTime _lastSttRestart = DateTime.fromMillisecondsSinceEpoch(0);
   TtsEngine? _sherpaTts;
-  sherpa.OfflineRecognizer? _sherpaRecognizer;
+  SttDecoder? _sherpaRecognizer;
   AudioPlayer _audioPlayer = AudioPlayer();
   StreamSubscription<void>? _completeSub;
   String? _lastWavPath;
@@ -259,7 +342,14 @@ class VoiceService extends ChangeNotifier {
     final tempDir = await getTemporaryDirectory();
     _tempDir = tempDir.path;
 
-    if (_modelService.areModelsReady) {
+    if (SystemStt.supported) {
+      sysInfo = await _sys.info();
+      _sys.onEvent = _onSysEvent;
+      _sys.listen();
+    }
+    decideEngine();
+
+    if (_modelService.isTtsModelReady) {
       final loading = _initSherpa().whenComplete(() {
         _sherpaLoading = null;
         notifyListeners();
@@ -345,8 +435,9 @@ class VoiceService extends ChangeNotifier {
   }
 
   SherpaPaths _paths() {
-    final sttModel = _modelService.activeSttModel;
-    final sttDir = _modelService.sttModelDir;
+    final seda = activeEngine == SttEngines.seda;
+    final sttModel = seda ? ModelService.sedaModel : _modelService.activeSttModel;
+    final sttDir = seda ? _modelService.sedaDir : _modelService.sttModelDir;
     final sep = Platform.pathSeparator;
     return SherpaPaths(
       withTts: _modelService.isTtsModelReady,
@@ -357,11 +448,16 @@ class VoiceService extends ChangeNotifier {
       ttsEngine: _modelService.activeTtsModel.engine,
       ttsVoices: _modelService.ttsVoicesFile,
       ttsSid: _modelService.activeTtsModel.speakerId,
-      withStt: _modelService.isSttModelReady,
+      withStt: seda
+          ? _modelService.isSedaReady
+          : _modelService.isSttModelReady && activeEngine == SttEngines.whisper,
       sttEncoder: '$sttDir$sep${sttModel.encoderFile}',
       sttDecoder: '$sttDir$sep${sttModel.decoderFile}',
       sttTokens: '$sttDir$sep${sttModel.tokensFile}',
-      sttThreads: sttThreadCount(),
+      sttKind: seda ? 'transducer' : 'whisper',
+      sttJoiner: seda ? '$sttDir$sep${sttModel.joinerFile}' : '',
+      // Seda tek iş parçacığıyla da çok hızlı; tabletin geri kalanını yormasın.
+      sttThreads: seda ? 1 : sttThreadCount(),
     );
   }
 
@@ -604,6 +700,10 @@ class VoiceService extends ChangeNotifier {
       debugPrint('STT not available - models not downloaded');
       return;
     }
+    if (usingSystemStt) {
+      await _startSystemListening();
+      return;
+    }
     if (_earlyArmed && _streamMode) {
       // Mikrofon zaten açık (robotun konuşmasının sonundan beri): onu kullan.
       _promoteEarlyListen();
@@ -617,18 +717,396 @@ class VoiceService extends ChangeNotifier {
     await _startRecording();
   }
 
+
+  /// Ses tanıma motorunu (Whisper / Android / Seda) cihaza ve ayara göre seçer.
+  void decideEngine() {
+    final forced = _forcedEngine;
+    if (forced != null && sttEngineSetting == SttEngines.auto) {
+      engineChoice = SttEngineChoice(forced, _forcedReason);
+    } else {
+      engineChoice = decideSttEngine(
+        setting: sttEngineSetting,
+        android: SystemStt.supported,
+        systemAvailable: sysInfo.available,
+        ramMb: ModelService.deviceRamMb(),
+        strongRamMb: ModelService.turboMinRamMbMobile,
+        whisperReady: _modelService.isSttModelReady,
+        whisperSlow: whisperSlow,
+        sedaSupported: _modelService.isSedaReady,
+      );
+    }
+    micDiag.engine = SttEngines.label(engineChoice.engine);
+    debugPrint('Ses tanıma motoru: $engineChoice');
+  }
+
+  /// Whisper yerine geçebilecek hafif bir motor var mı?
+  bool get hasLightEngine => (SystemStt.supported && sysInfo.available) || _modelService.isSedaReady;
+
+  /// Ayarlardan motor seçimi değişti: yeni motorla yeniden açılır.
+  Future<void> switchEngine(String setting) async {
+    sttEngineSetting = setting;
+    _forcedEngine = null;
+    await cancelListening();
+    await reinitialize();
+    _scheduleAutoListen(delayMs: 300);
+  }
+
+  /// Otomatikte, çalışırken başka motora geçer (ör. mikrofon ses vermedi, internet yok).
+  Future<void> _fallbackEngine(String engine, String reason) async {
+    if (sttEngineSetting != SttEngines.auto || activeEngine == engine) return;
+    HeardLog.instance.add('(ses tanıma)', '${SttEngines.label(engine)} kullanılacak: $reason');
+    _forcedEngine = engine;
+    _forcedReason = reason;
+    await cancelListening();
+    if (engine == SttEngines.system) {
+      // Android tanıması uygulamanın modellerine gerek duymaz; yeniden yüklemeye gerek yok.
+      decideEngine();
+      notifyListeners();
+    } else {
+      await reinitialize();
+    }
+    _scheduleAutoListen(delayMs: 300);
+  }
+
+  // ---------------- Android ses tanıma ----------------
+
+  Future<void> _startSystemListening() async {
+    if (_sysActive) return;
+    // Android tanıması da mikrofon izni ister; izni ilk kez burada sorarız.
+    try {
+      if (!await _recorder.hasPermission()) {
+        _micPermissionDenied();
+        notifyListeners();
+        return;
+      }
+      micDiag.permissionDenied = false;
+    } catch (_) {}
+    _state = VoiceState.listening;
+    _lastRecognizedText = '';
+    _speechDetected = false;
+    _sysActive = true;
+    _sysReady = false;
+    _sysStartAt = DateTime.now();
+    micDiag
+      ..engine = SttEngines.label(SttEngines.system)
+      ..config = sysInfo.description
+      ..rate = 0
+      ..state = 'Başlatılıyor'
+      ..updatedAt = DateTime.now();
+    notifyListeners();
+    final ok = await _sys.start(
+      preferOffline: sysPreferOffline,
+      onDevice: true,
+      muteBeep: sysMuteBeep,
+      silenceMs: silenceMs,
+    );
+    if (!_sysActive) return; // bu arada iptal edildi
+    if (!ok) {
+      _sysDone();
+      _sysErrors++;
+      micDiag.lastError = 'Android ses tanıma başlatılamadı';
+      _state = VoiceState.idle;
+      notifyListeners();
+      _sysRestart(systemSttRestartDelayMs(5, _sysErrors));
+      return;
+    }
+    _sysWatchdog?.cancel();
+    _sysWatchdog = Timer(Duration(seconds: maxListenSec + 8), () {
+      // Tanıyıcı ne sonuç ne hata verdi: takılmasın, baştan başlasın.
+      if (!_sysActive) return;
+      debugPrint('Android ses tanıma cevap vermedi, yeniden başlatılıyor');
+      _sys.cancel();
+      _sysDone();
+      if (_state == VoiceState.listening || _state == VoiceState.thinking) {
+        _state = VoiceState.idle;
+        notifyListeners();
+      }
+      _scheduleAutoListen(delayMs: 300);
+    });
+  }
+
+  void _sysDone() {
+    _sysActive = false;
+    _sysReady = false;
+    _sysWatchdog?.cancel();
+    _sysWatchdog = null;
+    _utteranceTimer?.cancel();
+    _utteranceTimer = null;
+    _micLevel = 0;
+  }
+
+  void _sysRestart(int delayMs) {
+    if (!_autoListen || isSuspended) return;
+    Future.delayed(Duration(milliseconds: delayMs), () {
+      if (_state == VoiceState.idle && _autoListen && !isSuspended && _speakCompleter == null && usingSystemStt) {
+        startListening();
+      }
+    });
+  }
+
+  void _onSysEvent(Map<String, dynamic> e) {
+    final kind = e['e'];
+    switch (kind) {
+      case 'started':
+      case 'ready':
+        if (!_sysActive) return;
+        _sysReady = kind == 'ready';
+        micDiag
+          ..state = _sysReady ? 'Dinliyor' : 'Başlatılıyor'
+          ..updatedAt = DateTime.now();
+        if (_sysReady) notifyListeners();
+        return;
+      case 'begin':
+        if (!_sysActive) return;
+        _speechDetected = true;
+        _utteranceTimer?.cancel();
+        _utteranceTimer = Timer(Duration(seconds: maxUtteranceSec), () {
+          if (_sysActive) _sys.stop();
+        });
+        return;
+      case 'rms':
+        if (!_sysActive) return;
+        final v = (e['v'] as num?)?.toDouble() ?? -2;
+        final level = ((v + 2) / 12).clamp(0.0, 1.0);
+        final db = -50 + level * 40;
+        lastDb = db;
+        lastDbAt = DateTime.now();
+        micDiag
+          ..lastDb = db
+          ..chunks += 1;
+        if ((level - _micLevel).abs() > 0.05) {
+          _micLevel = level;
+          notifyListeners();
+        }
+        return;
+      case 'partial':
+        final raw = e['t'];
+        final t = (raw is List && raw.isNotEmpty ? '${raw.first}' : raw is String ? raw : '').trim();
+        if (t.isNotEmpty) onPartialResult?.call(t);
+        return;
+      case 'end':
+        if (!_sysActive) return;
+        _sysEndAt = DateTime.now();
+        micDiag.state = 'Yazıya çeviriyor';
+        if (_state == VoiceState.listening) {
+          _state = VoiceState.thinking;
+          _micLevel = 0;
+          notifyListeners();
+        }
+        return;
+      case 'fallback':
+        micDiag.lastError = 'Cihaz içi tanıma çalışmadı, normal Android tanımasına geçildi';
+        return;
+      case 'result':
+        _onSysResult(e);
+        return;
+      case 'error':
+        _onSysError((e['code'] as num?)?.toInt() ?? 0);
+        return;
+    }
+  }
+
+  void _onSysResult(Map<String, dynamic> e) {
+    if (!_sysActive) return;
+    _sysDone();
+    final alts = [for (final x in (e['t'] as List? ?? const [])) '$x'.trim()];
+    final picker = pickAlternative;
+    var text = picker != null ? picker(alts) : (alts.isEmpty ? '' : alts.first);
+    text = text.trim();
+    _sysErrors = 0;
+    _sysNetErrors = 0;
+    _sysQuickQuiet = 0;
+    final end = _sysEndAt;
+    lastSttMs = end == null ? 0 : DateTime.now().difference(end).inMilliseconds;
+    lastSttModel = e['onDevice'] == true ? 'Android ses tanıma (cihazda)' : 'Android ses tanıma';
+    micDiag
+      ..lastError = ''
+      ..state = 'Duydu'
+      ..updatedAt = DateTime.now();
+    debugPrint('Android ses tanıma: $alts -> "$text"');
+    if (!usableText(text)) {
+      if (_state != VoiceState.speaking) _state = VoiceState.idle;
+      notifyListeners();
+      _scheduleAutoListen(delayMs: 250);
+      return;
+    }
+    if (_state == VoiceState.speaking) {
+      _deferredResult = text;
+      HeardLog.instance.add(text, 'Robot konuşmaya başlamıştı, konuşma bitince cevaplanacak');
+      return;
+    }
+    _state = VoiceState.idle;
+    _lastRecognizedText = text;
+    notifyListeners();
+    onResult?.call(text);
+  }
+
+  void _onSysError(int code) {
+    if (!_sysActive) return;
+    final heardSpeech = _speechDetected;
+    final started = _sysStartAt;
+    _sysDone();
+    if (_state == VoiceState.listening || _state == VoiceState.thinking) _state = VoiceState.idle;
+    micDiag.updatedAt = DateTime.now();
+
+    if (code == 9) {
+      _micPermissionDenied();
+      notifyListeners();
+      return;
+    }
+    if (systemSttQuietError(code)) {
+      micDiag.state = 'Dinliyor';
+      if (code == 7 && heardSpeech && onUnclear != null) {
+        // Biri konuştu ama anlaşılamadı: cevapsız bırakma.
+        _sysQuickQuiet = 0;
+        notifyListeners();
+        onUnclear!.call();
+        return;
+      }
+      // Sessizlikte tanıyıcı birkaç saniyede bir "kimse konuşmadı" der; hemen yeniden dinle.
+      // Ama hiç dinlemeden art arda hata veriyorsa (tanıyıcı bozuk) aralığı aç.
+      final listenedMs = started == null ? 0 : DateTime.now().difference(started).inMilliseconds;
+      _sysQuickQuiet = listenedMs < 1500 ? _sysQuickQuiet + 1 : 0;
+      notifyListeners();
+      _sysRestart(systemSttRestartDelayMs(code, _sysQuickQuiet));
+      return;
+    }
+
+    _sysErrors++;
+    final why = systemSttErrorText(code);
+    micDiag
+      ..lastError = why
+      ..state = 'Hata, yeniden denenecek';
+    HeardLog.instance.add('(Android ses tanıma)', why);
+    if (systemSttNetworkError(code) || code == 12 || code == 13) _sysNetErrors++;
+    notifyListeners();
+    if (_sysNetErrors >= 3 && _modelService.isSedaReady) {
+      unawaited(_fallbackEngine(SttEngines.seda,
+          'Android ses tanıma çalışmadı ($why), internetsiz Seda modeline geçildi'));
+      return;
+    }
+    _sysRestart(systemSttRestartDelayMs(code, _sysErrors));
+  }
+
+  // ---------------- Mikrofon denetimi ----------------
+
+  void _micPermissionDenied() {
+    if (!micDiag.permissionDenied) {
+      HeardLog.instance.add('(mikrofon)', 'Mikrofon izni verilmedi; robot duyamaz');
+    }
+    micDiag
+      ..permissionDenied = true
+      ..state = 'Mikrofon izni yok'
+      ..updatedAt = DateTime.now();
+  }
+
+  void _armCaptureCheck() {
+    _captureTimer?.cancel();
+    if (_captureOk) return;
+    _captureTimer = Timer(const Duration(milliseconds: 3200), _checkCapture);
+  }
+
+  Future<void> _checkCapture() async {
+    if (!_streamMode || _captureOk) return;
+    final start = _streamStartAt;
+    final elapsed = start == null ? 0 : DateTime.now().difference(start).inMilliseconds;
+    final v = micVerdict(elapsedMs: elapsed, samples: micDiag.samples, nonZero: micDiag.nonZero);
+    if (v == MicVerdict.wait) {
+      _armCaptureCheck();
+      return;
+    }
+    if (v == MicVerdict.ok) {
+      _markCaptureOk();
+      return;
+    }
+    final why = v == MicVerdict.noData ? 'hiç ses gelmedi' : 'gelen ses hep sıfır (sessiz)';
+    debugPrint('Mikrofon ${micConfig.label}: $why');
+    HeardLog.instance.add('(mikrofon)', 'Mikrofondan ${micConfig.label} ayarıyla $why');
+    final wasListening = _state == VoiceState.listening;
+    await cancelListening();
+    if (_nextMicConfig(why)) {
+      if (wasListening) unawaited(startListening());
+      return;
+    }
+    _captureFailed('mikrofondan ses alınamadı ($why)');
+  }
+
+  void _markCaptureOk() {
+    _captureOk = true;
+    _captureTimer?.cancel();
+    micDiag
+      ..captureFailed = false
+      ..state = 'Dinliyor'
+      ..updatedAt = DateTime.now();
+    onMicConfigChanged?.call(_micCfgIndex);
+  }
+
+  /// Sıradaki mikrofon ayarına geçer; ayar kalmadıysa false.
+  bool _nextMicConfig(String why) {
+    final list = micConfigs;
+    micDiag.lastError = '${micConfig.label}: $why';
+    if (_micCfgIndex + 1 >= list.length) return false;
+    _micCfgIndex++;
+    _captureOk = false;
+    debugPrint('Mikrofon ayarı değişti: ${micConfig.label}');
+    return true;
+  }
+
+  void _captureFailed(String why) {
+    _captureTimer?.cancel();
+    micDiag
+      ..captureFailed = true
+      ..state = 'Mikrofondan ses alınamıyor'
+      ..lastError = why
+      ..updatedAt = DateTime.now();
+    HeardLog.instance.add('(mikrofon)', 'Mikrofondan ses alınamadı: $why');
+    _micCfgIndex = 0;
+    _captureOk = false;
+    if (_state == VoiceState.listening) _state = VoiceState.idle;
+    notifyListeners();
+    if (sysInfo.available && !usingSystemStt) {
+      // Android'in tanıması mikrofonu kendi yoluyla açar; bizim kaydımız çalışmasa da duyabilir.
+      unawaited(_fallbackEngine(SttEngines.system,
+          'mikrofon uygulamaya ses vermedi, Android ses tanıma kendi mikrofon yolunu kullanıyor'));
+      return;
+    }
+    _captureRetry?.cancel();
+    _captureRetry = Timer(const Duration(seconds: 30), () => _scheduleAutoListen(delayMs: 0));
+  }
+
+  /// Yönetim ekranındaki "Mikrofonu yeniden dene" düğmesi.
+  Future<void> retryMic() async {
+    _micCfgIndex = 0;
+    _captureOk = false;
+    micDiag
+      ..captureFailed = false
+      ..lastError = ''
+      ..permissionDenied = false
+      ..resetCounters();
+    _forcedEngine = null;
+    await cancelListening();
+    final before = activeEngine;
+    decideEngine();
+    if (before != activeEngine && (before == SttEngines.seda || activeEngine == SttEngines.seda)) {
+      await reinitialize();
+    }
+    notifyListeners();
+    _scheduleAutoListen(delayMs: 200);
+  }
+
   RecordConfig _recordConfig(AudioEncoder encoder) => RecordConfig(
         encoder: encoder,
         numChannels: 1,
-        sampleRate: 16000,
+        // Dosyaya kayıtta (eski yöntem) hep 16 kHz; akışta gerekirse 48/44,1 kHz alınıp çevrilir.
+        sampleRate: encoder == AudioEncoder.wav ? 16000 : micConfig.rate,
         bitRate: 256000,
-        autoGain: micAutoGain,
+        autoGain: micConfig.autoGain,
         noiseSuppress: noiseSuppress,
         // Robot konuşurken dinlemediği için yankı gidermeye gerek yok; bazı tabletlerde
         // yankı giderme ses yolunu "telefon görüşmesi" kipine alıp hoparlörü kısıyor.
         echoCancel: false,
         androidConfig: AndroidRecordConfig(
-          audioSource: androidSource(micSource),
+          audioSource: androidSource(micConfig.source),
           manageBluetooth: false,
         ),
       );
@@ -647,24 +1125,44 @@ class VoiceService extends ChangeNotifier {
       final hasPermission = await _recorder.hasPermission();
       if (!hasPermission) {
         debugPrint('Microphone permission denied');
+        _micPermissionDenied();
         _state = VoiceState.idle;
         notifyListeners();
         return true;
       }
+      micDiag.permissionDenied = false;
       _resetStreamState();
       _vad!.begin();
+      final cfg = micConfig;
+      _resampler = cfg.rate == 16000 ? null : Resampler16k(cfg.rate);
+      micDiag
+        ..engine = 'Whisper (cihazda)'
+        ..config = cfg.label
+        ..rate = cfg.rate
+        ..resetCounters()
+        ..state = _captureOk ? 'Dinliyor' : 'Mikrofon açıldı, ses bekleniyor'
+        ..updatedAt = DateTime.now();
+      _streamStartAt = DateTime.now();
       final stream = await _recorder.startStream(_recordConfig(AudioEncoder.pcm16bits));
       _streamMode = true;
-      _streamSub = stream.listen(_onAudioChunk, onError: (e) => debugPrint('Mikrofon akışı: $e'));
+      _streamSub = stream.listen(_onAudioChunk, onError: (e) {
+        debugPrint('Mikrofon akışı: $e');
+        micDiag.lastError = '$e';
+      });
+      _armCaptureCheck();
       return true;
     } catch (e) {
       debugPrint('Akış kaydı açılamadı: $e');
+      micDiag.lastError = 'Mikrofon açılamadı (${micConfig.label}): $e';
       _streamMode = false;
       await _streamSub?.cancel();
       _streamSub = null;
       try {
         if (await _recorder.isRecording()) await _recorder.stop();
       } catch (_) {}
+      // Bu ayarla açılmadı: sıradaki ayarı dene (ör. 48 kHz, normal mikrofon).
+      if (_nextMicConfig('açılamadı')) return _startStreamRecording();
+      // Hiçbir akış ayarı açılmadı: eski dosyaya kayıt yöntemini dene.
       return false;
     }
   }
@@ -705,12 +1203,23 @@ class VoiceService extends ChangeNotifier {
     final n = data.length ~/ 2;
     if (n == 0) return;
     final bd = ByteData.sublistView(data);
-    final f = Float32List(n);
+    var f = Float32List(n);
     double sum = 0;
+    var nz = 0;
     for (var i = 0; i < n; i++) {
-      final v = bd.getInt16(i * 2, Endian.little) / 32768.0;
+      final raw = bd.getInt16(i * 2, Endian.little);
+      if (raw != 0) nz++;
+      final v = raw / 32768.0;
       f[i] = v;
       sum += v * v;
+    }
+    micDiag.chunks++;
+    micDiag.samples += n;
+    micDiag.nonZero += nz;
+    if (nz > 0 && !_captureOk) _markCaptureOk();
+    if (_resampler != null) {
+      f = _resampler!.process(f);
+      if (f.isEmpty) return;
     }
     if (_earlyArmed) {
       // Robot hâlâ konuşuyor: sesi biriktir, VAD'a verme (kendi sesini konuşma sanmasın).
@@ -718,7 +1227,7 @@ class VoiceService extends ChangeNotifier {
       return;
     }
     _chunks.add(f);
-    _bufLen += n;
+    _bufLen += f.length;
     _vad!.feed(f);
 
     // Ses düzeyi: yüzdeki mikrofon göstergesi ve gürültü uyarısı için.
@@ -726,6 +1235,7 @@ class VoiceService extends ChangeNotifier {
     final db = rms > 0 ? 20 * math.log(rms) / math.ln10 : -160.0;
     lastDb = db;
     lastDbAt = DateTime.now();
+    micDiag.lastDb = db;
     _micLevel = ((db + 50) / 40).clamp(0.0, 1.0);
     if (_vadSpeaking) {
       if (db > _peakDb) _peakDb = db;
@@ -807,10 +1317,16 @@ class VoiceService extends ChangeNotifier {
       final hasPermission = await _recorder.hasPermission();
       if (!hasPermission) {
         debugPrint('Microphone permission denied');
+        _micPermissionDenied();
         _state = VoiceState.idle;
         notifyListeners();
         return;
       }
+      micDiag
+        ..config = 'dosyaya kayıt, 16 kHz'
+        ..rate = 16000
+        ..state = 'Dinliyor (eski yöntem)'
+        ..updatedAt = DateTime.now();
 
       final recordPath = '$_tempDir${Platform.pathSeparator}stt_recording.wav';
 
@@ -870,6 +1386,8 @@ class VoiceService extends ChangeNotifier {
       debugPrint('Recording start error: $e');
       _state = VoiceState.idle;
       notifyListeners();
+      // Eskiden burada sessizce bekleniyordu: robot bir daha hiç dinlemiyordu.
+      _captureFailed('mikrofon hiçbir yöntemle açılamadı: $e');
     }
   }
 
@@ -898,6 +1416,11 @@ class VoiceService extends ChangeNotifier {
   /// Dinlemeyi bırakır ve kaydı çöpe atar (sonuç üretmez).
   Future<void> cancelListening() async {
     _stopTimers();
+    _captureTimer?.cancel();
+    if (_sysActive) {
+      _sysDone();
+      await _sys.cancel();
+    }
     _earlyArmed = false;
     _earlyTimer?.cancel();
     if (_streamMode) {
@@ -919,6 +1442,12 @@ class VoiceService extends ChangeNotifier {
 
   /// Dinlemeyi bitirir ve kaydedileni yazıya çevirir.
   Future<void> stopListening() async {
+    if (_sysActive) {
+      // Android tanıması sonucu kendisi getirir (olay olarak).
+      _utteranceTimer?.cancel();
+      await _sys.stop();
+      return;
+    }
     _stopTimers();
     if (_streamMode) {
       if (_finishing) return;
@@ -967,12 +1496,7 @@ class VoiceService extends ChangeNotifier {
       return r;
     }
     if (_sherpaRecognizer == null) return null;
-    final stream = _sherpaRecognizer!.createStream();
-    stream.acceptWaveform(samples: samples, sampleRate: 16000);
-    _sherpaRecognizer!.decode(stream);
-    final result = _sherpaRecognizer!.getResult(stream);
-    stream.free();
-    return result.text;
+    return _sherpaRecognizer!.recognize(samples, 16000);
   }
 
   Future<void> _processRecording(String wavPath) async {
@@ -1258,6 +1782,8 @@ class VoiceService extends ChangeNotifier {
       debugPrint('TTS not available - models not downloaded');
       return;
     }
+    // Android tanıması bip sesini kısmak için sesi kapatmış olabilir: robotun sesi duyulsun.
+    if (SystemStt.supported && (usingSystemStt || _sysActive)) await _sys.unmute();
 
     final myTurn = ++_ttsCounter;
     final completer = Completer<void>();
@@ -1315,7 +1841,7 @@ class VoiceService extends ChangeNotifier {
 
   void _scheduleEarlyListen(int myTurn, int durationMs) {
     _earlyTimer?.cancel();
-    if (!earlyListen || !_autoListen || !vadActive || !canListen || isSuspended) return;
+    if (!earlyListen || !_autoListen || !vadActive || !canListen || isSuspended || usingSystemStt) return;
     // Mikrofon konuşmanın başında açılır: robot konuşurken araya giren cevap da tutulur.
     _earlyTimer = Timer(Duration.zero, () => _armEarly(myTurn));
   }
@@ -1568,6 +2094,11 @@ class VoiceService extends ChangeNotifier {
   @override
   void dispose() {
     _stopTimers();
+    _captureTimer?.cancel();
+    _captureRetry?.cancel();
+    _sysWatchdog?.cancel();
+    if (_sysActive) _sys.cancel();
+    _sys.dispose();
     _streamSub?.cancel();
     _vad?.dispose();
     _recorder.dispose();

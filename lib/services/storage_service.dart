@@ -345,6 +345,26 @@ class StorageService extends ChangeNotifier {
   Future<void> setMicSource(String v) async { await _lessonTimes.put('micSource', v); notifyListeners(); }
 
   /// Telefonun kendi otomatik ses yükseltmesi (bazı ucuz mikrofonlarda gürültüyü de büyütür).
+  /// Ses tanıma motoru: auto, whisper, system (Android), seda.
+  String get sttEngine => _lessonTimes.get('sttEngine', defaultValue: 'auto') as String;
+  Future<void> setSttEngine(String v) async { await _lessonTimes.put('sttEngine', v); notifyListeners(); }
+
+  /// Android ses tanımasında çevrimdışı (cihazdaki dil paketi) tercih edilsin mi?
+  bool get sysSttPreferOffline => _lessonTimes.get('sysSttPreferOffline', defaultValue: false) as bool;
+  Future<void> setSysSttPreferOffline(bool v) async { await _lessonTimes.put('sysSttPreferOffline', v); notifyListeners(); }
+
+  /// Android ses tanımasının bip sesi kısılsın mı?
+  bool get sysSttMuteBeep => _lessonTimes.get('sysSttMuteBeep', defaultValue: true) as bool;
+  Future<void> setSysSttMuteBeep(bool v) async { await _lessonTimes.put('sysSttMuteBeep', v); notifyListeners(); }
+
+  /// Whisper hız testinde bu cihazda yavaş kaldı mı (otomatikte hafif motor seçilir)?
+  bool get sttWhisperSlow => _lessonTimes.get('sttWhisperSlow', defaultValue: false) as bool;
+  Future<void> setSttWhisperSlow(bool v) async { await _lessonTimes.put('sttWhisperSlow', v); notifyListeners(); }
+
+  /// Bu cihazda çalıştığı görülen mikrofon ayarının sırası.
+  int get micCfgIndex => _lessonTimes.get('micCfgIndex', defaultValue: 0) as int;
+  Future<void> setMicCfgIndex(int v) async { await _lessonTimes.put('micCfgIndex', v); }
+
   bool get micAutoGain => _lessonTimes.get('micAutoGain', defaultValue: true) as bool;
   Future<void> setMicAutoGain(bool v) async { await _lessonTimes.put('micAutoGain', v); notifyListeners(); }
 
