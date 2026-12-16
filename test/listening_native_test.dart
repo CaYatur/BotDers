@@ -93,11 +93,7 @@ void main() {
     );
     final rec = paths.createRecognizer();
     String run(Float32List x) {
-      final s = rec.createStream();
-      s.acceptWaveform(samples: x, sampleRate: 16000);
-      rec.decode(s);
-      final t = rec.getResult(s).text;
-      s.free();
+      final t = rec.recognize(x, 16000);
       return t;
     }
 

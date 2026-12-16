@@ -92,6 +92,7 @@ class SttModelOption {
   final String encoderFile;
   final String decoderFile;
   final String tokensFile;
+  final String joinerFile;
   final int sizeMb;
 
   const SttModelOption({
@@ -102,6 +103,7 @@ class SttModelOption {
     required this.encoderFile,
     required this.decoderFile,
     required this.tokensFile,
+    this.joinerFile = '',
     required this.sizeMb,
   });
 }
@@ -349,6 +351,57 @@ class ModelService extends ChangeNotifier {
     ),
   ];
 
+  /// Seda: Whisper olmayan, hafif, akışlı Türkçe model (Zipformer, ~73 MB, ~170 MB bellek).
+  /// Zayıf tabletlerde, Android ses tanıma yoksa ya da internetsiz kalınca kullanılır.
+  /// Kaynak: huggingface.co/atasoglu/seda-v0.1 (ses modeli Apache-2.0).
+  static const SttModelOption sedaModel = SttModelOption(
+    id: 'seda-v0.1',
+    name: 'Seda (hafif)',
+    description: 'Whisper olmayan hafif Türkçe model; zayıf tabletler için (~73 MB)',
+    files: {
+      'encoder.int8.onnx': 'https://huggingface.co/atasoglu/seda-v0.1/resolve/main/encoder.int8.onnx',
+      'decoder.onnx': 'https://huggingface.co/atasoglu/seda-v0.1/resolve/main/decoder.onnx',
+      'joiner.int8.onnx': 'https://huggingface.co/atasoglu/seda-v0.1/resolve/main/joiner.int8.onnx',
+      'tokens.txt': 'https://huggingface.co/atasoglu/seda-v0.1/resolve/main/tokens.txt',
+    },
+    encoderFile: 'encoder.int8.onnx',
+    decoderFile: 'decoder.onnx',
+    tokensFile: 'tokens.txt',
+    joinerFile: 'joiner.int8.onnx',
+    sizeMb: 73,
+  );
+
+  /// Bu cihaz zayıf bir Android tablet mi (Seda da indirilsin mi)?
+  static bool get wantsSeda {
+    if (kIsWeb || !Platform.isAndroid) return false;
+    final ram = deviceRamMb();
+    return ram == null || ram < turboMinRamMbMobile;
+  }
+
+  String get sedaDir => '$_modelsPath${Platform.pathSeparator}stt-${sedaModel.id}';
+  bool get isSedaReady => isSttModelDownloaded(sedaModel);
+
+  /// Seda modelini indirir (yönetim ekranından ya da kurulumda zayıf tabletlerde).
+  Future<bool> downloadSeda() async {
+    if (isSedaReady) return true;
+    _isDownloading = true;
+    _statusMessage = '${sedaModel.name} indiriliyor...';
+    notifyListeners();
+    try {
+      await Directory(_modelsPath).create(recursive: true);
+      await _downloadSttModel(sedaModel);
+      _statusMessage = '${sedaModel.name} hazır!';
+      return true;
+    } catch (e) {
+      _statusMessage = 'Hata: $e';
+      return false;
+    } finally {
+      _isDownloading = false;
+      _currentProgress = null;
+      notifyListeners();
+    }
+  }
+
   String _modelsPath = '';
   String get modelsPath => _modelsPath;
 
@@ -576,6 +629,18 @@ class ModelService extends ChangeNotifier {
           } else {
             rethrow;
           }
+        }
+      }
+
+      // Zayıf tablette hafif Seda modeli de iner (Android ses tanıma yoksa ya da internet
+      // yokken kullanılır). İnmezse kurulum yine biter.
+      if (wantsSeda && !isSedaReady) {
+        _statusMessage = 'Hafif ses tanıma modeli indiriliyor...';
+        notifyListeners();
+        try {
+          await _downloadSttModel(sedaModel);
+        } catch (e) {
+          debugPrint('Seda indirilemedi: $e');
         }
       }
 

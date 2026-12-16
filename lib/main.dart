@@ -91,6 +91,14 @@ void main() async {
   voiceService.ttsSpeed = storageService.ttsSpeed;
   voiceService.micSource = storageService.micSource;
   voiceService.micAutoGain = storageService.micAutoGain;
+  voiceService.micConfigIndex = storageService.micCfgIndex;
+  voiceService.onMicConfigChanged = (i) {
+    if (i != storageService.micCfgIndex) storageService.setMicCfgIndex(i);
+  };
+  voiceService.sttEngineSetting = storageService.sttEngine;
+  voiceService.sysPreferOffline = storageService.sysSttPreferOffline;
+  voiceService.sysMuteBeep = storageService.sysSttMuteBeep;
+  voiceService.whisperSlow = storageService.sttWhisperSlow;
   _applyVoiceSettings(voiceService, profileService);
   // Ses modelleri arka planda açılır: büyük model yüklenirken ekran beyaz kalıp donmasın.
   await voiceService.init(waitForModels: false);

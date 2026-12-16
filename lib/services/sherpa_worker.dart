@@ -29,6 +29,10 @@ class SherpaPaths {
   final String sttDecoder;
   final String sttTokens;
 
+  /// 'whisper' ya da 'transducer' (Seda gibi akışlı Zipformer modelleri).
+  final String sttKind;
+  final String sttJoiner;
+
   /// Ses tanımanın kullanacağı işlemci çekirdeği sayısı.
   final int sttThreads;
 
@@ -45,6 +49,8 @@ class SherpaPaths {
     required this.sttEncoder,
     required this.sttDecoder,
     required this.sttTokens,
+    this.sttKind = 'whisper',
+    this.sttJoiner = '',
     this.sttThreads = 2,
   });
 
@@ -61,6 +67,8 @@ class SherpaPaths {
         'sttEncoder': sttEncoder,
         'sttDecoder': sttDecoder,
         'sttTokens': sttTokens,
+        'sttKind': sttKind,
+        'sttJoiner': sttJoiner,
         'sttThreads': sttThreads,
       };
 
@@ -77,6 +85,8 @@ class SherpaPaths {
         sttEncoder: m['sttEncoder'] as String,
         sttDecoder: m['sttDecoder'] as String,
         sttTokens: m['sttTokens'] as String,
+        sttKind: (m['sttKind'] as String?) ?? 'whisper',
+        sttJoiner: (m['sttJoiner'] as String?) ?? '',
         sttThreads: (m['sttThreads'] as int?) ?? 2,
       );
 
@@ -116,20 +126,92 @@ class SherpaPaths {
         maxNumSenetences: 2,
       ));
 
-  sherpa.OfflineRecognizer createRecognizer() => sherpa.OfflineRecognizer(sherpa.OfflineRecognizerConfig(
-        model: sherpa.OfflineModelConfig(
-          whisper: sherpa.OfflineWhisperModelConfig(
+  SttDecoder createRecognizer() {
+    if (sttKind == 'transducer') {
+      return TransducerDecoder(sherpa.OnlineRecognizer(sherpa.OnlineRecognizerConfig(
+        model: sherpa.OnlineModelConfig(
+          transducer: sherpa.OnlineTransducerModelConfig(
             encoder: sttEncoder,
             decoder: sttDecoder,
-            language: 'tr',
-            task: 'transcribe',
+            joiner: sttJoiner,
           ),
           tokens: sttTokens,
           numThreads: sttThreads,
           debug: false,
           provider: 'cpu',
         ),
-      ));
+        decodingMethod: 'modified_beam_search',
+        maxActivePaths: 4,
+        enableEndpoint: false,
+      )));
+    }
+    return WhisperDecoder(sherpa.OfflineRecognizer(sherpa.OfflineRecognizerConfig(
+      model: sherpa.OfflineModelConfig(
+        whisper: sherpa.OfflineWhisperModelConfig(
+          encoder: sttEncoder,
+          decoder: sttDecoder,
+          language: 'tr',
+          task: 'transcribe',
+        ),
+        tokens: sttTokens,
+        numThreads: sttThreads,
+        debug: false,
+        provider: 'cpu',
+      ),
+    )));
+  }
+}
+
+/// Bir cümlenin sesini yazıya çeviren motor (Whisper ya da akışlı Zipformer).
+abstract class SttDecoder {
+  String recognize(Float32List samples, int sampleRate);
+  void free();
+}
+
+class WhisperDecoder implements SttDecoder {
+  final sherpa.OfflineRecognizer rec;
+  WhisperDecoder(this.rec);
+
+  @override
+  String recognize(Float32List samples, int sampleRate) {
+    final stream = rec.createStream();
+    try {
+      stream.acceptWaveform(samples: samples, sampleRate: sampleRate);
+      rec.decode(stream);
+      return rec.getResult(stream).text;
+    } finally {
+      stream.free();
+    }
+  }
+
+  @override
+  void free() => rec.free();
+}
+
+/// Akışlı Zipformer (Seda). Cümlenin tamamı verilir; sona kısa bir sessizlik eklenir ki
+/// model son heceyi de çözsün.
+class TransducerDecoder implements SttDecoder {
+  final sherpa.OnlineRecognizer rec;
+  TransducerDecoder(this.rec);
+
+  @override
+  String recognize(Float32List samples, int sampleRate) {
+    final stream = rec.createStream();
+    try {
+      stream.acceptWaveform(samples: samples, sampleRate: sampleRate);
+      stream.acceptWaveform(samples: Float32List(sampleRate * 6 ~/ 10), sampleRate: sampleRate);
+      stream.inputFinished();
+      while (rec.isReady(stream)) {
+        rec.decode(stream);
+      }
+      return rec.getResult(stream).text.trim();
+    } finally {
+      stream.free();
+    }
+  }
+
+  @override
+  void free() => rec.free();
 }
 
 class TtsAudio {
@@ -326,7 +408,7 @@ class SherpaWorker {
     final port = ReceivePort();
     mainPort.send(port.sendPort);
     TtsEngine? tts;
-    sherpa.OfflineRecognizer? rec;
+    SttDecoder? rec;
 
     port.listen((msg) {
       if (msg is! Map) return;
@@ -368,11 +450,7 @@ class SherpaWorker {
       } else if (cmd == 'stt') {
         try {
           final samples = (msg['samples'] as TransferableTypedData).materialize().asFloat32List();
-          final stream = rec!.createStream();
-          stream.acceptWaveform(samples: samples, sampleRate: msg['sampleRate'] as int);
-          rec!.decode(stream);
-          final text = rec!.getResult(stream).text;
-          stream.free();
+          final text = rec!.recognize(samples, msg['sampleRate'] as int);
           mainPort.send({'id': msg['id'], 'ok': true, 'text': text});
         } catch (e) {
           mainPort.send({'id': msg['id'], 'ok': false, 'error': '$e'});

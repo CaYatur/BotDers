@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 
 import 'model_service.dart';
 import 'storage_service.dart';
+import 'system_stt.dart';
 import 'voice_service.dart';
 
 /// Ses tanıma modelini tabletin gücüne göre seçer.
@@ -50,6 +51,8 @@ class SttTuner extends ChangeNotifier {
   /// Açılıştan biraz sonra çağrılır: etkin model bu cihazda hiç denenmediyse dener.
   Future<void> maybeAutoTune() async {
     if (!storage.sttAutoPick || _running || !voice.canListen) return;
+    // Hız testi yalnızca Whisper için (Android tanıması ve Seda zaten hafif).
+    if (voice.activeEngine != SttEngines.whisper) return;
     if (storage.sttBenchMs(_activeKey) != null) return;
     await runTest(autoSwitch: true);
   }
@@ -79,6 +82,16 @@ class SttTuner extends ChangeNotifier {
       status = '$name bu cihazda $secs sn sürdü (${r.threads} çekirdek).';
       debugPrint('STT hız testi: ${r.modelId} ${r.ms} ms, "${r.heard}"');
       if (!autoSwitch || !isSlow(r.ms, limit)) return r;
+      // Otomatik motor seçiminde ve hafif bir seçenek varken (Android tanıması ya da Seda)
+      // Whisper'ı küçültmek yerine hafif motora geç: zayıf cihazda Whisper'ın her boyu ağır.
+      if (storage.sttEngine == SttEngines.auto && voice.hasLightEngine) {
+        await storage.setSttWhisperSlow(true);
+        voice.whisperSlow = true;
+        await voice.reinitialize();
+        status = '$name bu cihazda yavaş ($secs sn); ${SttEngines.label(voice.activeEngine)} kullanılıyor.';
+        notifyListeners();
+        return r;
+      }
       final next = lighterThan(r.modelId);
       if (next == null) {
         status += ' Daha hafif model yok.';

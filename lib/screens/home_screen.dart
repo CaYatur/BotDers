@@ -456,8 +456,17 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                       if (robot.timerActive) _TimerBadge(robot: robot, color: face.eyeColor),
                       if (robot.gameBadge.isNotEmpty)
                         _Chip(icon: Icons.emoji_events, text: robot.gameBadge, color: face.eyeColor),
+                      // Mikrofondan ses gelmiyorsa robot duyamaz: bunu yüzde açıkça göster.
+                      if (voice.micDiag.permissionDenied || voice.micDiag.captureFailed)
+                        _Chip(
+                            icon: Icons.mic_off,
+                            text: voice.micDiag.permissionDenied
+                                ? 'Mikrofon izni yok, duyamıyorum'
+                                : 'Mikrofondan ses alamıyorum',
+                            color: Colors.redAccent,
+                            small: true)
                       // Ses modelleri açılırken henüz dinleyemez: bunu açıkça göster.
-                      if (voice.isLoadingModels)
+                      else if (voice.isLoadingModels)
                         _Chip(
                             icon: Icons.hourglass_top,
                             text: 'Hazırlanıyorum, birazdan dinleyeceğim',
@@ -1224,7 +1233,11 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
         statusText = '🔊 Konuşuyorum...';
         break;
       case VoiceState.idle:
-        statusText = voice.isLoadingModels
+        statusText = voice.micDiag.permissionDenied
+            ? '🚫 Mikrofon izni yok: tablet ayarlarından izin verin'
+            : voice.micDiag.captureFailed
+                ? '🚫 Mikrofondan ses alamıyorum (Yönetim > Dinleme)'
+                : voice.isLoadingModels
             ? '⏳ Ses modelleri hazırlanıyor, birazdan dinleyeceğim...'
             : !voice.canListen
                 ? 'Ses tanıma modeli kurulu değil'

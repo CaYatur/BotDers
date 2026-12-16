@@ -13,9 +13,11 @@ import io.flutter.plugin.common.MethodChannel
  */
 class MainActivity : FlutterActivity() {
     private val channel = "botders/kiosk"
+    private var systemStt: SystemStt? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        systemStt = SystemStt(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channel).setMethodCallHandler { call, result ->
             try {
                 when (call.method) {
@@ -63,5 +65,11 @@ class MainActivity : FlutterActivity() {
                 result.error("KIOSK", e.message, null)
             }
         }
+    }
+
+    override fun onDestroy() {
+        systemStt?.dispose()
+        systemStt = null
+        super.onDestroy()
     }
 }
